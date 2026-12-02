@@ -19,6 +19,8 @@
     "./SchemaWorker": "./lib/SchemaWorker.js",
     "./PluginWorker": "./lib/PluginWorker.js",
     "./pluginSettings": "./lib/pluginSettings.js",
+    "./corePluginSettings": "./lib/corePluginSettings.js",
+    "./fiscalYear": "./lib/fiscalYear.js",
     "./pluginCatalog": "./lib/pluginCatalog.js",
     "./pluginCatalog.schema.json": "./docs/plugin-catalog.schema.json",
     "./pluginPaths": "./lib/pluginPaths.js",

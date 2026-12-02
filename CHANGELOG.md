@@ -7,6 +7,22 @@ Upgrading a database (`e9core upgrade`) is in [docs/upgrading.md](docs/upgrading
 Only releases from the last week are listed here with site steps. Older
 releases have a guide in `docs/upgrade-<version>.md`.
 
+## Unreleased: fiscal years per account
+
+- **`FISCAL_YEAR()` works on MySQL for any fiscal year start.** It used to
+  throw for anything but `01-01`, because it called a helper the dialect does
+  not have. `DAY_OF_FISCAL_YEAR()` now counts from 1 on the first day of the
+  fiscal year, as `DAY_OF_YEAR()` does (it counted from 0), and falls back to
+  the day of the calendar year, not the year, when no start is given.
+- **The fiscal year start is passed per call:**
+  `dialect.supportedFunctions({ fiscalYear: 'MM-DD' })`. The dialect modules
+  are shared by every account, so the old `dialect.fiscalYear` property is no
+  longer read.
+- **An account's fiscal year is the `fiscal_year_start` setting of the core
+  plugin** (`@engine9/schemas/plugin`, `MM-DD`, default `01-01`).
+  `readFiscalYearStart(worker)` in `@engine9/core/corePluginSettings` reads it;
+  `@engine9/core/fiscalYear` parses and normalizes the value.
+
 ## 1.22.5: older tables get their trigger back; engines answer through dialect hooks
 
 - **SQLite describes `modified_at` as MySQL does.** MySQL keeps
