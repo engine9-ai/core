@@ -466,8 +466,8 @@ The server applies the same two tiers across the accounts in its catalog.
   account's `admin` segment and remembers the answer briefly. An admin opens
   that account only. Manage with MCP `account` `listAdmins`, `addAdmin`,
   `removeAdmin`, or with core as above. A person cannot remove themselves
-  unless they are a superadmin. `addAdmin` needs the person to exist in the
-  account already.
+  unless they are a superadmin. `addAdmin` returns an
+  address the account has never seen as `unknown` unless sent `allow_new`.
 - **Putting admins into an account** (first admin, or a one-time move from
   another system's list): [docs/admin-provisioning.md](docs/admin-provisioning.md).
   The server holds no migration code and no copy of any list. Superadmins are

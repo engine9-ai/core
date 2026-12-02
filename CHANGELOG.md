@@ -7,6 +7,14 @@ Upgrading a database (`e9core upgrade`) is in [docs/upgrading.md](docs/upgrading
 Only releases from the last week are listed here with site steps. Older
 releases have a guide in `docs/upgrade-<version>.md`.
 
+## Unreleased: a grant keeps an unsubscribe
+
+- **A grant by email to an address already on file keeps its subscription
+  status.** The new person's copy used to be `Subscribed` even when the address
+  had unsubscribed. A new address is still filed as `Subscribed`.
+- `personForGrant` with a worker that cannot file people throws before it
+  creates the person, instead of leaving a blank one.
+
 ## Unreleased: fiscal years per account
 
 - **`FISCAL_YEAR()` works on MySQL for any fiscal year start.** It used to

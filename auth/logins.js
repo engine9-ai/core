@@ -448,6 +448,17 @@ export async function loginRoleIdsForEmail({ worker, email, subject, roleIds, le
 
 /* -------------------------------------------------------------- grants */
 
+/* The subscription status an address has on a person, or null. */
+async function emailStatusOf(worker, personId, address) {
+  try {
+    const { data } = await worker.query({ sql: 'select email, subscription_status from person_email where person_id=?', values: [personId] });
+    return data.find((r) => String(r.email ?? '').trim().toLowerCase() === address)?.subscription_status || null;
+  } catch (e) {
+    if (isMissingTable(e)) return null; // an account that stores no addresses
+    throw e;
+  }
+}
+
 /**
  * The person an admin's grant by email reaches, writing its `granted` login.
  * A login for the address: its person. No login: a new person, never a
@@ -455,15 +466,29 @@ export async function loginRoleIdsForEmail({ worker, email, subject, roleIds, le
  * the address there first (`e9core signin link --email … --person <id>`),
  * then grant. `onFile` names the person the address is on as data, so the
  * admin can choose to link it; the grant does not use it.
+ *
+ * A new address is filed as `Subscribed` (the pipeline's default): admins hear
+ * from their own organization. An address already on file keeps the status it
+ * has there, so a grant never re-subscribes someone who unsubscribed.
  */
 export async function personForGrant({ worker, pluginId, email, remoteInputId = 'roles', inputType = 'api' }) {
   const address = String(email ?? '').trim().toLowerCase();
   const row = await loginRow(worker, 'email', address);
   if (row && row.state !== 'retired') return { personId: row.person_id, login: 'existing' };
+  // Before the insert below: a worker that cannot file the address must not leave a blank person.
+  if (pluginId && typeof worker.processPeople !== 'function') throw new Error('personForGrant requires a PersonWorker');
   const onFile = await dedupePersonForEmail(worker, address);
   const personId = await newPerson(worker);
   // The address goes on the new person too (the record it is on keeps its copy).
-  if (pluginId) await worker.processPeople({ pluginId, remoteInputId, inputType, batch: [{ email: address, person_id: personId }] });
+  if (pluginId) {
+    const status = onFile == null ? null : await emailStatusOf(worker, onFile, address);
+    await worker.processPeople({
+      pluginId,
+      remoteInputId,
+      inputType,
+      batch: [{ email: address, person_id: personId, ...(status ? { email_subscription_status: status } : {}) }]
+    });
+  }
   await putLogin(worker, { type: 'email', value: address, personId, how: 'granted' });
   const note =
     onFile == null

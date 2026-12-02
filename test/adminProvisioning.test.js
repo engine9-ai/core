@@ -52,3 +52,33 @@ test('admin provisioning: creates the role, the people and the membership, and i
     await worker.destroy();
   }
 });
+
+test('admin provisioning: a new address is Subscribed; one on file keeps its status; a worker that cannot file people leaves none', async () => {
+  const accountId = 'acme';
+  const worker = new PersonWorker({ accountId, auth: { database_connection: 'sqlite://:memory:' } });
+  try {
+    await applyWebsitePlugins(worker);
+    await ensureRoleSegment({ worker, accountId, name: ROLE_NAMES.ADMIN });
+    const people = [
+      { email: 'left@example.com', subscription_status: 'Unsubscribed' },
+      { email: 'reader@example.com', subscription_status: 'Subscribed' }
+    ];
+    await worker.processPeople({ pluginId: rolesPluginId(accountId), remoteInputId: 'crm', inputType: 'api', batch: people });
+
+    const { byEmail } = await provisionAdmins({ worker, accountId, emails: ['new@example.com', 'left@example.com', 'reader@example.com'] });
+    const statuses = async (email) =>
+      (await worker.query({ sql: 'select person_id, subscription_status from person_email where email=?', values: [email] })).data;
+    assert.deepEqual((await statuses('new@example.com')).map((r) => r.subscription_status), ['Subscribed']);
+    assert.deepEqual((await statuses('left@example.com')).map((r) => r.subscription_status), ['Unsubscribed', 'Unsubscribed']);
+    assert.deepEqual((await statuses('reader@example.com')).map((r) => r.subscription_status), ['Subscribed', 'Subscribed']);
+    assert.ok((await statuses('left@example.com')).some((r) => Number(r.person_id) === byEmail['left@example.com']));
+
+    const count = async () => Number((await worker.query('select count(*) as c from person')).data[0].c);
+    const before = await count();
+    const noPipeline = Object.assign(Object.create(worker), { processPeople: undefined });
+    await assert.rejects(provisionAdmins({ worker: noPipeline, accountId, emails: ['other@example.com'] }), /requires a PersonWorker/);
+    assert.equal(await count(), before);
+  } finally {
+    await worker.destroy();
+  }
+});

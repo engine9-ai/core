@@ -137,9 +137,9 @@ npx e9core install --plugin @engine9/schemas/editions/contact --url https://www.
 with its own account id and, for an admin key, creates the `roles` plugin row
 and the admin segment row when they are missing, exactly as `--db` does.
 
-The engine9 server's MCP `account` `addAdmin` also works once someone can
-already open the account, but it refuses addresses that are not yet people.
-Use core for the first admin.
+On the engine9 server, a superadmin can do all of this, the first admin
+included, with MCP `account` `addAdmin`: `allow_new: true` for an address the
+account has never seen, `parents` for every client of an agency.
 
 ## Properties your implementation must have
 
