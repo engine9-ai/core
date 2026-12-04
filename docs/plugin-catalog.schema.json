@@ -40,6 +40,12 @@
       }
     },
     "homepage": { "$ref": "#/$defs/link" },
+    "app": {
+      "type": "object",
+      "required": ["url"],
+      "properties": { "url": { "type": "string", "pattern": "^https://" }, "requires_install": { "type": "boolean" } },
+      "additionalProperties": false
+    },
     "publisher": {
       "type": "object",
       "required": ["name"],

@@ -149,6 +149,21 @@ test('validatePluginCatalogEntry: icon and at most five screenshots', () => {
   assert.match(text, /screenshots\[5\].caption must be a string of at most 200/);
 });
 
+test('validatePluginCatalogEntry: app is the page people open', () => {
+  const build = (app) => buildPluginCatalogEntry({ path: 'acme-plugins/shop', plugin: { ...plugin, metadata: { ...plugin.metadata, app } }, packageVersion: '1.4.0' });
+  const url = 'https://reports.acme.example';
+  assert.equal('app' in build(undefined), false);
+  assert.deepEqual(build(url).app, { url });
+  assert.deepEqual(build({ url, requires_install: false }).app, { url, requires_install: false });
+  assert.deepEqual(validatePluginCatalogEntry(build({ url, requires_install: true })).errors, []);
+
+  const errors = (app) => validatePluginCatalogEntry({ ...build(url), app }).errors.join('\n');
+  assert.match(errors(url), /app must be \{ url, requires_install\? \}/);
+  for (const bad of [undefined, '/reports', 'http://acme.example', 'https://']) assert.match(errors({ url: bad }), /app.url must be an https URL/);
+  assert.match(errors({ url, requires_install: 'no' }), /app.requires_install must be true or false/);
+  assert.match(errors({ url, icon: 'x' }), /app: unknown key "icon"/);
+});
+
 test('validatePluginCatalogEntry: readme and credentials.instructions are Markdown strings', () => {
   const entry = buildPluginCatalogEntry({
     path: 'acme-plugins/shop',

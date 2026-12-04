@@ -96,6 +96,7 @@ host runs reads that version's entry; anything else reads the newest.
 | `icon` | | A square app icon, given the same way as `logo` |
 | `screenshots` | | At most 5: `[{ url, caption? }]`, `url` given the same way as `logo`, `caption` at most 200 characters |
 | `homepage` | | An https URL for people to read about the plugin |
+| `app` | | `{ url, requires_install? }`: the page people open to use the plugin. See [Plugins that are a page](#plugins-that-are-a-page) |
 | `bot_path` | | Frakture plugins only: the Frakture bot id that runs it (`channelbots.ActBlueBot`) |
 | `dependencies` | | `{ "<plugin path>": "<semver range>" }`: plugins that must be installed first, as in `metadata.dependencies` |
 | `credentials` | | What a person enters to connect the plugin. Kept in secrets |
@@ -214,7 +215,7 @@ It reads, from each plugin:
 
 | From | Becomes |
 | --- | --- |
-| `metadata.name`, `alias`, `description`, `readme`, `categories`, `logo`, `icon`, `screenshots`, `homepage`, `dependencies` | The same keys |
+| `metadata.name`, `alias`, `description`, `readme`, `categories`, `logo`, `icon`, `screenshots`, `homepage`, `app`, `dependencies` | The same keys |
 | `metadata.publisher`, else the package's `"author"` | `publisher` |
 | `package.json` `"version"` | `package.version` |
 | A `credentials` export: `{ fields, sections?, instructions? }` or a list of fields | `credentials` |
@@ -223,6 +224,25 @@ It reads, from each plugin:
 
 `metadata.unique`, `metadata.prefix`, schemas, transforms, and upgrades are
 install rules, not part of the published surface, and are left out.
+
+### Plugins that are a page
+
+Some plugins are a web page that signs the person in and calls engine9 as
+them. Their publisher hosts the page; a catalog holds only the entry, with the
+page's address in `app`:
+
+```json
+"app": { "url": "https://reports.acme.example", "requires_install": false }
+```
+
+- `url` is an https URL, the address people open. `homepage` is for reading
+  about the plugin; give both when they differ.
+- `requires_install` is `true` when the page works only on accounts that have
+  the plugin installed. Left out, it is `false`: the page works on any account
+  the person can open, and nothing is added to a host.
+
+`app` gives the page no access. What it can do is decided by sign-in and by
+the person's own permissions.
 
 ### Plugins that run elsewhere
 

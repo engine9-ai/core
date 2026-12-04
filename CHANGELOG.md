@@ -7,6 +7,14 @@ Upgrading a database (`e9core upgrade`) is in [docs/upgrading.md](docs/upgrading
 Only releases from the last week are listed here with site steps. Older
 releases have a guide in `docs/upgrade-<version>.md`.
 
+## Unreleased: catalog entries for plugins that are a page
+
+- **A catalog entry may have `app: { url, requires_install? }`**, the page
+  people open to use the plugin, read from `metadata.app`. See "Plugins that
+  are a page" in [docs/plugin-catalog.md](docs/plugin-catalog.md). Entries
+  without it are unchanged. A catalog must run this release before it accepts
+  an entry that has `app`; older validators refuse the key.
+
 ## Unreleased: a grant keeps an unsubscribe
 
 - **A grant by email to an address already on file keeps its subscription
