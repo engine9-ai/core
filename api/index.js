@@ -109,6 +109,8 @@
                           // recipient. auth/linkTokens.js; E9_LINK_ISSUERS
         signIn: {                  // optional: GET /auth/start and /auth/callback
           minLevel: 2,             // default 2, and never lower
+          maxAge: 28800,           // optional: oldest Delegate sign-in accepted, in
+                                   // seconds (Delegate's default is 8 hours)
           fields: ['email'],       // default ['email']
           brand: { name: 'My Site', color: '#7a1fa2' },
           loginProviders: ['google'],
@@ -1128,6 +1130,7 @@ export function createApi({
       secure: callback.startsWith('https:'),
       minLevel: signInMinLevel(signIn),
       maxLevel: signIn.maxLevel,
+      maxAge: signIn.maxAge,
       fields: signIn.fields ?? ['email'],
       optionalFields: signIn.optionalFields,
       // From a stop or an access-denied page, offer an emailed code too, so a

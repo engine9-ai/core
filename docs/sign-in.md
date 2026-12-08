@@ -55,6 +55,15 @@ three on the same person, with no sign-in and no call to Delegate. A
 one-click petition, where nobody types an address, carries a link token
 from the sender ([link-tokens.md](link-tokens.md)).
 
+**How recent a sign-in counts** is `signIn.maxAge`, in seconds. A person
+stays signed in to Delegate for up to 30 days; a site that sets nothing
+accepts a Delegate sign-in up to 8 hours old, and anyone older goes through
+Google (or their provider) again on the way back. Set less for a site that
+should see a recent sign-in (`3600` for an admin tool), more for one whose
+visitors return now and then (`2592000`, 30 days, for a campaign). Delegate
+keeps it between 300 seconds and 30 days. It applies when core sends someone
+to Delegate; a core session already set lasts `signIn.sessionTtlSeconds`.
+
 ## Who does what
 
 | Layer | Owns | Never does |
@@ -119,7 +128,7 @@ step 3) shows as signed in, from `/api/auth/me`.
   this is how its pages get one. It is the same key any page using
   `@engine9/id` carries: it adds people and logs in, nothing else.
 - **What Delegate asks for** is `config.signIn`, the same settings as
-  `/api/auth/start`: `minLevel` (2 or more), `fields`, `optionalFields`,
+  `/api/auth/start`: `minLevel` (2 or more), `maxAge`, `fields`, `optionalFields`,
   `loginLevel`, `loginProviders`, and `brand` (on the shipped Worker, the
   `E9_SIGN_IN` JSON). The dialog's name is `brand.name`, else the hostname, or set
   `signIn.loginButton: { siteName }`.

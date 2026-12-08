@@ -7,7 +7,26 @@ Upgrading a database (`e9core upgrade`) is in [docs/upgrading.md](docs/upgrading
 Only releases from the last week are listed here with site steps. Older
 releases have a guide in `docs/upgrade-<version>.md`.
 
-## Unreleased: catalog entries for plugins that are a page
+## 1.22.6: `signIn.maxAge`; plugins that are a page; grants keep an unsubscribe; fiscal years per account
+
+### `signIn.maxAge`, how recent a Delegate sign-in a site accepts
+
+Nothing to change. Delegate now keeps a person signed in for up to 30 days,
+and a site that sends nothing accepts a sign-in up to 8 hours old (Delegate's
+default). Older sign-ins go back through Google or the other provider, which
+is what every site already handles.
+
+- **`config.signIn.maxAge`** (seconds) sends `max_age` on `/auth/start` and
+  through the Login button (`@engine9/id` 1.19 `maxAge`). Lower it for a site
+  that should see a recent sign-in (finance, health, admin tools); raise it, up
+  to 30 days, for one where returning visitors should not see Google again
+  (a nonprofit, a campaign). Delegate clamps it to 300 seconds – 30 days.
+- `identityUrl`, `beginLogin` and `delegateIdentityUrl` take `maxAge` too.
+- It decides how old a **Delegate** sign-in may be when a site sends someone
+  to Delegate. A core session already set keeps its own lifetime
+  (`signIn.sessionTtlSeconds`).
+
+### Catalog entries for plugins that are a page
 
 - **A catalog entry may have `app: { url, requires_install? }`**, the page
   people open to use the plugin, read from `metadata.app`. See "Plugins that
@@ -15,7 +34,7 @@ releases have a guide in `docs/upgrade-<version>.md`.
   without it are unchanged. A catalog must run this release before it accepts
   an entry that has `app`; older validators refuse the key.
 
-## Unreleased: a grant keeps an unsubscribe
+### A grant keeps an unsubscribe
 
 - **A grant by email to an address already on file keeps its subscription
   status.** The new person's copy used to be `Subscribed` even when the address
@@ -23,7 +42,7 @@ releases have a guide in `docs/upgrade-<version>.md`.
 - `personForGrant` with a worker that cannot file people throws before it
   creates the person, instead of leaving a blank one.
 
-## Unreleased: fiscal years per account
+### Fiscal years per account
 
 - **`FISCAL_YEAR()` works on MySQL for any fiscal year start.** It used to
   throw for anything but `01-01`, because it called a helper the dialect does

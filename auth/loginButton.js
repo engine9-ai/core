@@ -71,6 +71,7 @@ export function loginButtonScript({ publicApiKey, delegateUrl, signIn = {} }) {
   if (signIn.brand) client.brand = signIn.brand;
   if (signIn.loginLevel) client.loginLevel = signIn.loginLevel;
   if (signIn.loginProviders) client.loginProviders = signIn.loginProviders;
+  if (signIn.maxAge) client.maxAge = signIn.maxAge;
 
   const widget = {};
   widget.minLevel = signInMinLevel(signIn);

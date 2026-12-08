@@ -1,6 +1,6 @@
 {
   "name": "@engine9/core",
-  "version": "1.22.5",
+  "version": "1.22.6",
   "publishConfig": {
     "access": "public"
   },

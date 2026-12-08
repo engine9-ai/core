@@ -149,6 +149,12 @@ export function delegateIdentityUrl(options: {
   /** Identity Level to ask for: 2 or more (a lower value is raised to 2). */
   minLevel?: number;
   maxLevel?: number;
+  /**
+   * `max_age`: the oldest Delegate sign-in this site accepts, in seconds.
+   * Omit for Delegate's default (8 hours); Delegate clamps it to 300 seconds
+   * – 30 days. Older sign-ins go through the provider again.
+   */
+  maxAge?: number;
   fields?: string[] | string;
   optionalFields?: string[] | string;
   /** Delegate sign-in screen. `2` adds an email sign-in link; default trusted providers. */
@@ -330,6 +336,12 @@ export interface DelegateAuth {
     /** Identity Level to ask for: 2 or more (a lower value is raised to 2). */
     minLevel?: number;
     maxLevel?: number;
+    /**
+     * `max_age`: the oldest Delegate sign-in this site accepts, in seconds.
+     * Omit for Delegate's default (8 hours); Delegate clamps it to 300 seconds
+     * – 30 days. Older sign-ins go through the provider again.
+     */
+    maxAge?: number;
     fields?: string[] | string;
     optionalFields?: string[] | string;
     /**

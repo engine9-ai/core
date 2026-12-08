@@ -123,6 +123,13 @@ test('the script uses the Delegate host core verifies against', async () => {
   assert.strictEqual(calls.client.delegateUrl, 'https://delegate.engine9.ai');
 });
 
+test('signIn.maxAge reaches the id client as maxAge', async () => {
+  const { calls } = await runScript(loginButtonScript({ publicApiKey: PUBLIC_KEY, signIn: { maxAge: 900 } }));
+  assert.strictEqual(calls.client.maxAge, 900);
+  const plainRun = await runScript(loginButtonScript({ publicApiKey: PUBLIC_KEY }));
+  assert.strictEqual(plainRun.calls.client.maxAge, undefined);
+});
+
 test('the API root comes from the script URL: relative on the same host, absolute on another', async () => {
   const source = loginButtonScript({ publicApiKey: PUBLIC_KEY });
   const same = await runScript(source, { src: `${SITE}/engine9/auth/login.js` });

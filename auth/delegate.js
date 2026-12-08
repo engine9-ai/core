@@ -267,6 +267,7 @@ export function delegateIdentityUrl({
   reason,
   minLevel,
   maxLevel,
+  maxAge,
   fields,
   optionalFields,
   loginLevel,
@@ -290,6 +291,10 @@ export function delegateIdentityUrl({
   if (reason === 'access_denied') url.searchParams.set('reason', reason);
   url.searchParams.set('min_level', String(Math.max(LOGIN_MIN_LEVEL, Number(minLevel) || 0)));
   if (maxLevel !== undefined) url.searchParams.set('max_level', String(maxLevel));
+  // How recent a Delegate sign-in this site accepts, in seconds. Omitted:
+  // Delegate's default (8 hours). Delegate clamps it to [300, 30 days].
+  const age = Math.floor(Number(maxAge));
+  if (maxAge != null && Number.isFinite(age) && age > 0) url.searchParams.set('max_age', String(age));
   if (fields) url.searchParams.set('fields', Array.isArray(fields) ? fields.join(',') : fields);
   if (optionalFields) {
     url.searchParams.set(
@@ -810,7 +815,7 @@ export function sessionNeedsRole(session) {
     auth.beginLogin({ returnTo, ... })      // { url, cookie, state, nonce }
     auth.beginLoginRequest({ secure? })     // { cookie, state, nonce }: the same, no URL (popup)
     await auth.finishLogin(token, { state, cookie })  // checks state + nonce
-    auth.identityUrl({ returnTo, prompt?, reason?, minLevel?, loginLevel?, loginProviders?, brand?, loginHint? })
+    auth.identityUrl({ returnTo, prompt?, reason?, minLevel?, maxAge?, loginLevel?, loginProviders?, brand?, loginHint? })
     await auth.login(token, { nonce? })     // Identity Token JWT
     await auth.verifyIdentityToken(jwt)
     auth.verify(sessionToken)               // signature, purpose, expiry
@@ -1090,6 +1095,7 @@ export function createDelegateAuth({
     reason,
     minLevel,
     maxLevel,
+    maxAge,
     fields,
     optionalFields,
     loginLevel,
@@ -1109,6 +1115,7 @@ export function createDelegateAuth({
       reason,
       minLevel,
       maxLevel,
+      maxAge,
       fields,
       optionalFields,
       loginLevel,

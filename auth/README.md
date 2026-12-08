@@ -414,7 +414,8 @@ link and no JavaScript:
   `prompt=select`, and Delegate says why) are the only other query
   parameters. `signInUrl(path)` and `changeSignInUrl(path, { reason? })` in
   `@engine9/core/auth/signIn` build these links. Everything else is `config.signIn`: `minLevel`
-  (default 2; a lower value is raised to 2), `maxLevel`, `fields` (default `['email']`), `optionalFields`,
+  (default 2; a lower value is raised to 2), `maxLevel`, `maxAge` (seconds: the oldest Delegate
+  sign-in accepted; Delegate's default is 8 hours), `fields` (default `['email']`), `optionalFields`,
   `loginLevel`, `loginProviders`, `brand`, `sessionCookie` (default
   `e9_session`), `sessionTtlSeconds`. On the Cloudflare example Worker,
   `E9_SIGN_IN` holds that object as JSON.

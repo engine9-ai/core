@@ -123,6 +123,14 @@ test('start always asks Delegate for Level 2 or more: people who do not sign in 
   assert.equal(await minLevel({ minLevel: 3 }), '3', 'a higher one is kept');
 });
 
+test('start passes signIn.maxAge to Delegate as max_age; omitted leaves Delegate its default', async () => {
+  const maxAge = async (signIn) =>
+    new URL((await (await setup({ signIn })).get('/api/auth/start?returnTo=/')).headers.get('location')).searchParams.get('max_age');
+  assert.equal(await maxAge({}), null);
+  assert.equal(await maxAge({ maxAge: 3600 }), '3600');
+  assert.equal(await maxAge({ maxAge: 'soon' }), null, 'unreadable is left out');
+});
+
 test('start: reason=access_denied means the share screen, with the reason; other reasons are dropped', async () => {
   const { get } = await setup();
   const denied = new URL(

@@ -358,6 +358,15 @@ test('createDelegateAuth: login -> person -> roles-as-segments -> signed session
       loginProviders: ['google', 'facebook']
     });
     assert.equal(new URL(beginLogin.url).searchParams.get('login_providers'), 'google,facebook');
+    assert.equal(new URL(authorizeUrl).searchParams.has('max_age'), false, 'default: Delegate decides');
+    assert.equal(
+      new URL(auth.identityUrl({ returnTo: 'https://site.example.com/auth/delegate', maxAge: 900.7 })).searchParams.get('max_age'),
+      '900'
+    );
+    assert.equal(
+      new URL(auth.beginLogin({ returnTo: 'https://site.example.com/auth/delegate', maxAge: 3600 }).url).searchParams.get('max_age'),
+      '3600'
+    );
     assert.equal(new URL(authorizeUrl).searchParams.has('brand_name'), false);
     const branded = new URL(
       auth.identityUrl({
