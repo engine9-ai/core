@@ -435,6 +435,101 @@ test('Cloudflare worker: GET /api/admin/status, the plugin_history drop, and ret
   }
 });
 
+test('Cloudflare worker: POST /api/admin/upgrade runs segment_remote_load on D1 inside the bundle', async () => {
+  const siteDir = await mkdtemp(path.join(tmpdir(), 'e9-site-segment-'));
+  const registryFile = path.join(siteDir, 'engine9.plugins.js');
+  const dbFile = path.join(siteDir, 'engine9.db');
+  buildPlugins({ cwd: root, packages: ['@engine9/schemas'], out: registryFile });
+  const accountId = 'cf-site';
+  const site = getPluginUUID('engine9.test', 'remote-bot');
+  const setupWorker = new PersonWorker({ accountId, auth: { database_connection: `sqlite://${dbFile}` } });
+  let adminKey;
+  try {
+    await applyContactEdition(setupWorker);
+    // A segment table from before load_counts / load_people.
+    await setupWorker.query('alter table segment drop column load_counts');
+    await setupWorker.query('alter table segment drop column load_people');
+    const rows = [
+      ['remote people', 'remote', 'r1', null],
+      ['remote counts', 'remote_count', 'r2', null],
+      ['old definition', 'search', null, '{"and":[]}'],
+      ['imported remote', 'search', 'r3', null],
+      ['blank', '', null, null]
+    ];
+    for (const [name, buildType, remoteId, definition] of rows) {
+      await setupWorker.query({
+        sql: 'insert into segment (id, plugin_id, name, build_type, remote_segment_id, definition) values (?, ?, ?, ?, ?, ?)',
+        values: [crypto.randomUUID(), site, name, buildType, remoteId, definition]
+      });
+    }
+    const keyStore = new SqlApiKeyStore({ worker: setupWorker });
+    await keyStore.deploy();
+    adminKey = (await keyStore.create({ name: 'site-admin', scopes: ['admin'] })).key;
+  } finally {
+    await setupWorker.destroy();
+  }
+  const built = await bundleWorkerd({
+    aliases: { '@engine9/core/plugins/site': registryFile },
+    contents: "export { default } from '@engine9/core/cloudflare/worker';\n",
+    sourcefile: 'site-worker.js'
+  });
+  const d1 = sqliteD1(dbFile);
+  const info = console.info;
+  console.info = () => {};
+  try {
+    const mod = await import(built.href);
+    const fetch = mod.default?.fetch || mod.default?.default?.fetch;
+    const env = { DB: d1, E9_ACCOUNT_ID: accountId, E9_ADMIN_API_KEY: adminKey };
+    const upgrade = async (body) => {
+      const res = await fetch(
+        new Request('https://www.example.test/api/admin/upgrade', {
+          method: 'POST',
+          headers: { authorization: `Bearer ${adminKey}`, 'content-type': 'application/json' },
+          body: JSON.stringify(body)
+        }),
+        env
+      );
+      const json = await res.json();
+      assert.equal(res.status, 200, JSON.stringify(json));
+      return json.upgrades.find((u) => u.id === 'segment_remote_load');
+    };
+
+    const dry = await upgrade({ dry_run: true });
+    assert.equal(dry.status, 'pending');
+    assert.deepEqual(dry.moves, {
+      remote_people: 1,
+      remote_count: 1,
+      search_definition: 1,
+      scheduled_search: 0,
+      search_remote: 1,
+      search_list: 0,
+      blank_definition: 0,
+      blank_list: 1
+    });
+
+    assert.equal((await upgrade({})).status, 'applied');
+    const segments = Object.fromEntries(
+      d1.db
+        .prepare('select name, build_type, load_counts, load_people from segment where plugin_id = ?')
+        .all(site)
+        .map((r) => [r.name, [r.build_type, Number(r.load_counts), Number(r.load_people)]])
+    );
+    assert.deepEqual(segments, {
+      'remote people': ['remote', 0, 1],
+      'remote counts': ['remote', 1, 0],
+      'old definition': ['definition', 0, 0],
+      'imported remote': ['remote', 0, 0],
+      blank: ['list', 0, 0]
+    });
+    assert.equal((await upgrade({})).status, 'current');
+  } finally {
+    console.info = info;
+    d1.db.close();
+    await rm(built.dir, { recursive: true, force: true });
+    await rm(siteDir, { recursive: true, force: true });
+  }
+});
+
 test('Cloudflare worker: a site that pins the deprecated E9_PLUGIN_ID writes people under it', async () => {
   const siteDir = await mkdtemp(path.join(tmpdir(), 'e9-site-pinned-'));
   const registryFile = path.join(siteDir, 'engine9.plugins.js');
