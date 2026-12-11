@@ -421,6 +421,34 @@ test('retire_stacks keeps the default an owner recorded, unless exclude_pii refu
   }
 });
 
+test('retire_stacks deletes stacks/limited-pii on an account that keeps contact details, never labels it pii-free', async () => {
+  const worker = newWorker();
+  try {
+    await installEdition(worker, '@engine9/schemas/editions/contact');
+    await asStack(worker, '@engine9/schemas/editions/contact', '@engine9/schemas/stacks/standard');
+    await ensurePluginRow(worker, { path: '@engine9/schemas/stacks/limited-pii' });
+    await coreSetting(worker, 'default_stack', '@engine9/schemas/stacks/limited-pii');
+    const dry = (await worker.upgrade({ dry_run: true })).upgrades.find((u) => u.id === 'retire_stacks');
+    assert.ok(
+      dry.plan.includes(
+        'delete the @engine9/schemas/stacks/limited-pii row (the account keeps contact details: @engine9/schemas/editions/contact)'
+      ),
+      JSON.stringify(dry.plan)
+    );
+    const done = await worker.upgrade();
+    assert.equal(done.ok, true, JSON.stringify(done.refresh.failed));
+    const retired = done.upgrades.find((u) => u.id === 'retire_stacks');
+    assert.deepEqual(retired.renamed, ['@engine9/schemas/editions/contact']);
+    assert.deepEqual(retired.installed, [], 'a default_stack naming limited-pii installs nothing here');
+    const rows = await worker.list();
+    assert.ok(!rows.some((r) => r.path.startsWith('@engine9/schemas/stacks/')));
+    assert.ok(!rows.some((r) => r.path === '@engine9/schemas/editions/pii-free'));
+    assert.equal(rows.filter((r) => r.path === '@engine9/schemas/editions/contact').length, 1);
+  } finally {
+    await worker.destroy();
+  }
+});
+
 test('retire_stacks drops a stack row whose edition is already installed, and reports another default', async () => {
   const worker = newWorker();
   try {
