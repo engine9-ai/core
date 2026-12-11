@@ -59,7 +59,7 @@ The JSON result has `ok`, and each upgrade has a `status`:
 | `pending` | Dry run: this upgrade has work to do |
 | `applied` | This run changed the database |
 | `current` | Nothing to do |
-| `blocked` | Needs a decision. A real run stops here and changes nothing for this upgrade |
+| `blocked` | Needs a decision. A real run changes nothing for this upgrade, skips that plugin's later upgrades and the reinstall step, and still runs the other plugins' upgrades. `ok` is false |
 | `opt_in` | A removal that runs only with its switch (`opt_in` names it, e.g. `drop_name_columns`). Nothing changed |
 
 Each upgrade also names the `plugin` that declares it. Pass an opt-in switch

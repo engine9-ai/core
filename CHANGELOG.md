@@ -7,6 +7,25 @@ Upgrading a database (`e9core upgrade`) is in [docs/upgrading.md](docs/upgrading
 Only releases from the last week are listed here with site steps. Older
 releases have a guide in `docs/upgrade-<version>.md`.
 
+## 1.22.7: a blocked upgrade stops its plugin, not the run
+
+Nothing to change.
+
+- **`e9core upgrade` goes on past a blocked upgrade.** An upgrade that is
+  blocked on a real run (for example `person_name` on a database where
+  `person` is a view over an older table) used to stop the whole run with an
+  error, so the other plugins' upgrades never ran. Now it reports `blocked`
+  with the reason, skips that plugin's later upgrades (`blocked_by` names the
+  one that stopped them) and the reinstall step, and runs the other plugins'
+  upgrades. The result has `ok: false`, the command exits 1, and the audit
+  record lists the blocked upgrades. Re-run after resolving the block.
+- **Calling code that caught the error** from `PluginWorker.upgrade` now reads
+  `ok` and the upgrades whose `status` is `blocked` instead.
+
+| What a site changes | |
+| --- | --- |
+| Nothing | Scripts that relied on `e9core upgrade` exiting 1 still work. Code that called `PluginWorker.upgrade` and caught a blocked upgrade as an exception should check `result.ok` |
+
 ## 1.22.6: `signIn.maxAge`; plugins that are a page; grants keep an unsubscribe; fiscal years per account
 
 ### `signIn.maxAge`, how recent a Delegate sign-in a site accepts

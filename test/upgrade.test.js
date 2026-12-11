@@ -185,7 +185,9 @@ test('PII-free account: dropping the columns refuses to discard names unless ask
     assert.equal(dry.status, 'blocked');
     assert.equal(dry.pii_free, true);
     assert.match(dry.blocked, /discard_names/);
-    await assert.rejects(worker.upgrade({ drop_name_columns: true }), /PII-free.*discard_names/);
+    const refused = await worker.upgrade({ drop_name_columns: true });
+    assert.equal(refused.ok, false);
+    assert.match(refused.upgrades.find((u) => u.id === 'person_name_columns').blocked, /PII-free.*discard_names/);
     assert.ok((await personColumns(worker)).includes('given_name'), 'a refused upgrade drops nothing');
 
     const done = (await worker.upgrade({ drop_name_columns: true, discard_names: true })).upgrades.find((u) => u.id === 'person_name_columns');
@@ -246,7 +248,9 @@ test('person table without the person plugin row: upgrade is blocked and changes
     const dry = (await worker.upgrade({ dry_run: true })).upgrades.find((u) => u.id === 'person_name');
     assert.equal(dry.status, 'blocked');
     assert.equal(dry.person_plugin_installed, false);
-    await assert.rejects(worker.upgrade(), /plugin is not installed/);
+    const run = await worker.upgrade();
+    assert.equal(run.ok, false);
+    assert.match(run.upgrades.find((u) => u.id === 'person_name').blocked, /plugin is not installed/);
     assert.ok((await personColumns(worker)).includes('given_name'));
     assert.ok(!(await worker.tables()).tables.includes('person_name'));
   } finally {
@@ -269,7 +273,20 @@ test('person as a view over an older table: upgrade is blocked and changes nothi
     assert.equal(dry.status, 'blocked');
     assert.equal(dry.person_is_view, true);
     assert.match(dry.blocked, /person is a view/);
-    await assert.rejects(worker.upgrade(), /person is a view/);
+    const run = await worker.upgrade();
+    assert.equal(run.ok, false);
+    const stop = run.upgrades.find((u) => u.id === 'person_name');
+    assert.equal(stop.status, 'blocked');
+    assert.match(stop.blocked, /person is a view/);
+    const after = run.upgrades.find((u) => u.id === 'person_name_columns');
+    assert.equal(after.status, 'blocked', "the plugin's later upgrades do not run");
+    assert.equal(after.blocked_by, 'person_name');
+    assert.equal(run.refresh.skipped, true, 'a blocked upgrade skips the reinstall');
+    assert.deepEqual(run.refresh.plugins, []);
+    assert.ok(
+      run.upgrades.filter((u) => u.plugin !== '@engine9/schemas/person').every((u) => u.status !== 'blocked'),
+      "the other plugins' upgrades still run"
+    );
     assert.equal(await worker.tableType({ table: 'person' }), 'view');
     assert.ok(!(await worker.tables()).tables.includes('person_name'), 'a blocked upgrade installs nothing');
   } finally {
@@ -682,7 +699,9 @@ test('drop_plugin_history: opt-in, drops an empty plugin_history, refuses while 
     const blocked = step(await worker.upgrade({ dry_run: true, drop_plugin_history: true }));
     assert.equal(blocked.status, 'blocked');
     assert.match(blocked.blocked, /1 row\. Nothing in core wrote them/);
-    await assert.rejects(worker.upgrade({ drop_plugin_history: true }), /plugin_history has 1 row/);
+    const refused = await worker.upgrade({ drop_plugin_history: true });
+    assert.equal(refused.ok, false);
+    assert.match(step(refused).blocked, /plugin_history has 1 row/);
     assert.ok((await tables()).includes('plugin_history'), 'a refused drop changes nothing');
 
     await worker.query('delete from plugin_history');

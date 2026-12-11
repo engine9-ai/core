@@ -93,7 +93,7 @@ finds nothing to do reports `current`.
 | `pending` | There is work to do |
 | `changed` | A real run changed the database |
 | `plan` | Strings: what it will do (dry run) or did |
-| `blocked` | A reason it cannot go on without a decision. Return it from a dry run; on a real run, throw an error with that reason instead |
+| `blocked` | A reason it cannot go on without a decision. Return it from a dry run; on a real run, throw an error with that reason instead. The runner reports it as `blocked`, does not run the plugin's later upgrades or the reinstall step, and goes on to the other plugins' upgrades |
 | anything else | Facts the operator needs (`copied`, `people_with_names`, `dropped`) |
 
 Rules:
