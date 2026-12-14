@@ -116,7 +116,7 @@ export function ensureGitignore(text, entries) {
   }
   if (body && !body.endsWith('\n')) body += '\n';
   if (body && !body.endsWith('\n\n')) body += '\n';
-  body += '# local secrets written by e9core setup-keys\n';
+  body += '# local files from e9core and Cloudflare (secrets, local data, generated code)\n';
   body += `${missing.join('\n')}\n`;
   return body;
 }

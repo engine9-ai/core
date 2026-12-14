@@ -799,8 +799,8 @@ export function createApi({
             area: 'audit',
             status: 'warn',
             title: 'No audit log sink: schema, plugin, and role changes go only to the Worker log',
-            fix: 'Bind an R2 bucket as AUDIT_BUCKET in wrangler.jsonc (Cloudflare), or pass audit to createApi (Node)',
-            fix_web: 'Create an R2 bucket (Cloudflare dashboard: R2, Create bucket). In wrangler.jsonc (GitHub can edit it in the browser) add "r2_buckets": [{ "binding": "AUDIT_BUCKET", "bucket_name": "<that bucket>" }] and commit; the deploy workflow does the rest'
+            fix: 'Bind an R2 bucket as AUDIT_BUCKET (cloudflare.config.ts: AUDIT_BUCKET: bindings.r2({ name: "<bucket>" }); wrangler.jsonc: r2_buckets), or pass audit to createApi (Node)',
+            fix_web: 'Create an R2 bucket (Cloudflare dashboard: R2, Create bucket). In cloudflare.config.ts add AUDIT_BUCKET: bindings.r2({ name: "<that bucket>" }) under worker.env, or in wrangler.jsonc add "r2_buckets": [{ "binding": "AUDIT_BUCKET", "bucket_name": "<that bucket>" }] (GitHub can edit either in the browser), and commit; the deploy workflow does the rest'
           }
         : { id: 'audit.configured', area: 'audit', status: 'pass', title: 'The audit log has its own sink' }
     );

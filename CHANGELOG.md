@@ -7,6 +7,16 @@ Upgrading a database (`e9core upgrade`) is in [docs/upgrading.md](docs/upgrading
 Only releases from the last week are listed here with site steps. Older
 releases have a guide in `docs/upgrade-<version>.md`.
 
+## 1.23.1: cf project fixes
+
+- `e9core status`: the audit log fix says how to bind `AUDIT_BUCKET` in
+  `cloudflare.config.ts` as well as `wrangler.jsonc`.
+- `e9core setup` labels the lines it adds to `.gitignore` as local files from
+  e9core and Cloudflare. The old label called `.cloudflare` and `engine9.db`
+  secrets.
+
+No site steps.
+
 ## 1.23.0: Cloudflare's `cf` CLI; wrangler is deprecated
 
 Cloudflare has replaced wrangler with `cf` (1.0 on 2026-12-08). Core now
