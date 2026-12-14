@@ -80,8 +80,8 @@ false.
 | Database | Command |
 | --- | --- |
 | Cloudflare production (D1) | `npx e9core upgrade --url https://www.example.com` |
-| Cloudflare production, from CI or any machine without the admin key | `npx e9core upgrade --remote` (`--url` when `wrangler.jsonc` has no single custom-domain route) |
-| Local `wrangler dev` (local D1) | `npx e9core upgrade --url http://localhost:8787` |
+| Cloudflare production, from CI or any machine without the admin key | `npx e9core upgrade --remote` (`--url` when `cloudflare.config.ts` / `wrangler.jsonc` has no single custom domain) |
+| Local `cf dev` / `wrangler dev` (local D1) | `npx e9core upgrade --url http://localhost:8787` |
 | Local SQLite file, or a Node site's SQLite or MySQL | `npx e9core upgrade --db sqlite://./engine9.db` |
 | An account on the engine9 server (including Frakture services) | `e9 pluginworker upgrade -a <account_id>`, or MCP `plugin` with `command: upgrade` |
 
@@ -104,10 +104,11 @@ against its own D1 binding. No process outside Cloudflare can open D1 with a
 connection string. The route needs a key with the `admin` scope.
 
 `--remote` makes that key for one run: it writes an admin key's hash to the
-site's D1 through wrangler (the `DB` binding in `wrangler.jsonc`; `--env`
-picks another environment), with an expiry 15 minutes ahead, posts the
-upgrade, and deletes the row. The key is never printed or saved. A machine
-that can write D1 through wrangler can already change anything in it, so
+site's D1 through the project's Cloudflare CLI (`cf d1 query` and the `DB`
+binding in `cloudflare.config.ts`, or wrangler and `wrangler.jsonc`, where
+`--env` picks another environment), with an expiry 15 minutes ahead, posts
+the upgrade, and deletes the row. The key is never printed or saved. A
+machine that can write D1 that way can already change anything in it, so
 this gives it nothing new. `status`, `segment`, and `install`
 take `--remote` the same way.
 
@@ -163,13 +164,14 @@ current release and upgrade again.
 
 ## Order of operations
 
-1. **Back up.** Cloudflare: `npx wrangler d1 time-travel info <database> --remote`
-   and keep the bookmark. MySQL: a dump or snapshot.
+1. **Back up.** Cloudflare: `npx cf d1 time-travel get-bookmark <database id>`
+   (wrangler: `npx wrangler d1 time-travel info <database> --remote`) and keep
+   the bookmark. MySQL: a dump or snapshot.
 2. **Read the release guide** and check your own code against it, for example
    site queries that read a column the release moves.
 3. **Install and build.** `npm install @engine9/core@^X @engine9/schemas@^X`,
    then the project's build (which runs `e9core build-plugins`).
-4. **Deploy.** `npx wrangler deploy`, or restart the Node service.
+4. **Deploy.** `npx cf deploy` (`npx wrangler deploy` on a wrangler project), or restart the Node service.
 5. **Dry run.** `npx e9core upgrade --url <site> --dry-run`. Resolve anything
    `blocked`.
 6. **Upgrade.** `npx e9core upgrade --url <site>`.
@@ -187,7 +189,7 @@ token, not the admin key:
 ```json
 {
   "scripts": {
-    "deploy": "e9core setup --remote --no-deploy && wrangler deploy && e9core upgrade --remote && e9core status --remote"
+    "deploy": "e9core setup --remote --no-deploy && cf deploy && e9core upgrade --remote && e9core status --remote"
   }
 }
 ```
@@ -196,15 +198,16 @@ A complete GitHub Actions workflow is
 [`cloudflare/github-deploy.yml.example`](../cloudflare/github-deploy.yml.example)
 ([no-command-line.md](no-command-line.md)).
 
-## Why not `wrangler d1 migrations`
+## Why not `d1 migrations`
 
 D1 migrations are the usual Cloudflare tool, and they are fine for your own
 project tables. They do not fit engine9 tables:
 
 - **Triggers.** Every engine9 table with `modified_at` needs a SQLite trigger.
-  `wrangler d1 migrations apply` posts each file to D1 `/query` with a ledger
-  insert appended, and `/query` breaks on the trigger body
-  (`SQLITE_ERROR [code: 7500]`). See
+  `d1 migrations apply` posts each file to D1 `/query` with a ledger insert
+  appended, and `/query` used to break on the trigger body
+  (`SQLITE_ERROR [code: 7500]`). Cloudflare has fixed that (checked
+  2026-12-14), but the reasons below still hold. See
   [Applying schema SQL to D1](../AGENTS.md#applying-schema-sql-to-d1).
 - **One database type.** The same upgrade has to run on D1, SQLite, and MySQL
   (Node sites and the engine9 server).
@@ -220,11 +223,11 @@ deploy. It does not need a ledger of which steps ran: every step checks the
 database, so a database restored from a backup, or one that skipped
 releases, gets exactly the steps it still needs.
 
-Keep engine9 schema files out of `migrations/`, the folder `wrangler d1
-migrations` reads. `e9core setup` builds its schema in a temporary folder,
-loads it with `wrangler d1 execute --file`, and deletes it. A file in `migrations/` that
-was never applied with `migrations apply` stays pending in `wrangler d1
-migrations list` forever, and `migrations apply` runs it again on a database
+Keep engine9 schema files out of `migrations/`, the folder `d1 migrations`
+reads. `e9core setup` builds its schema in a temporary folder, loads it
+(`cf d1 query`, or `wrangler d1 execute --file`), and deletes it. A file in
+`migrations/` that was never applied with `migrations apply` stays pending in
+`d1 migrations list` forever, and `migrations apply` runs it again on a database
 that already has the tables (`table api_key already exists`).
 
 ## Rolling back
@@ -235,9 +238,13 @@ back the Worker alone leaves old code on a new database. Roll back both
 together:
 
 ```bash
-npx wrangler d1 time-travel restore <database> --bookmark=<bookmark from before the upgrade>
-npx wrangler rollback
+npx cf d1 time-travel restore <database id> --bookmark=<bookmark from before the upgrade>
+npx cf workers versions list --worker <name>     # the version from before the deploy
+npx cf workers deployments create --worker <name> --strategy percentage --versions '[{"version_id":"<that version>","percentage":100}]'
 ```
+
+On a wrangler project: `npx wrangler d1 time-travel restore <database> --bookmark=…`,
+then `npx wrangler rollback`.
 
 On MySQL, restore the backup, then deploy the old version.
 

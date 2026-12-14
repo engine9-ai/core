@@ -11,6 +11,7 @@ test('e9core serve listens and answers /api/ok', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'e9-serve-'));
   let closer;
   const port = 18787 + Math.floor(Math.random() * 1000);
+  const calls = [];
   try {
     await setup({ cwd, node: true, name: 'serve-test' });
     mkdirSync(path.join(cwd, 'public'), { recursive: true });
@@ -21,6 +22,11 @@ test('e9core serve listens and answers /api/ok', async () => {
       port,
       listen: true,
       runCommand: async (args) => {
+        calls.push(args.join(' '));
+        // A new project uses cf (JSON); a wrangler project, wrangler (text).
+        if (args.join(' ') === 'cf auth whoami') {
+          return { status: 0, stdout: JSON.stringify({ authenticated: true, email: 'you@example.com', accounts: [] }), stderr: '' };
+        }
         if (args[1] === 'whoami') return { status: 0, stdout: 'you@example.com\n', stderr: '' };
         return { status: 0, stdout: '', stderr: '' };
       },
@@ -65,6 +71,7 @@ test('e9core serve listens and answers /api/ok', async () => {
       body: JSON.stringify({ action: 'whoami' })
     });
     assert.equal((await who.json()).account, 'you@example.com');
+    assert.ok(calls.includes('cf auth whoami'), 'a project with no Cloudflare file yet is a cf project');
 
     const done = await fetch(`http://127.0.0.1:${port}/setup?token=${token}`, {
       method: 'POST',

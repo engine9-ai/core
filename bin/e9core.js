@@ -17,10 +17,14 @@
         On an Engine9 server account use:
           e9 sqlworker createApiKey -a <account_id> --name … --scopes …
 
-    e9core setup [--name my-site] [--remote [--env staging]] [--domain example.com] [--node]
-        Writes wrangler.jsonc (Cloudflare path), the engine9 database, and .env
+    e9core setup [--name my-site] [--remote [--env staging]] [--domain example.com] [--node] [--cli cf|wrangler]
+        Writes the Cloudflare project file, the engine9 database, and .env
         (API keys, SESSION_SECRET, AGENT_CREDENTIALS_SECRET, E9_SETUP_TOKEN).
         Keys are part of setup.
+        Cloudflare CLI: a new project uses cf and gets cloudflare.config.ts
+        (log in once: npx cf auth login). A project with wrangler.jsonc keeps
+        wrangler, which is deprecated; move with npx cf migrate
+        (docs/cloudflare-cli.md). --cli or E9_CLOUDFLARE_CLI overrides.
         --remote works on production only (no local database, no .env): it
         loads production D1 when it has no engine9 tables, adds the Cloudflare
         secrets the Worker does not have yet, and deploys. It decides from the
@@ -50,12 +54,12 @@
 
     e9core create-api-key --print-sql --name "website" --scopes ... [--default-role-id <uuid>]
         No database: generate a key and print the INSERT statement for the
-        api_key table -- useful for D1 migration files (wrangler d1 execute).
+        api_key table -- useful for D1 migration files (cf d1 query, wrangler d1 execute).
 
     e9core sqlite-ddl --schema @engine9/schemas/person
         Print the SQLite/D1 create statements for a schema. Load the file
-        with wrangler d1 execute --file. migrations apply posts to /query
-        and fails on the modified_at triggers this prints.
+        with npx cf d1 query <database-id> --sql="$(cat file.sql)" (cf), or
+        wrangler d1 execute <database> --file file.sql (wrangler).
 
     e9core install --plugin <path> --db sqlite://./engine9.db
     e9core install --plugin <path> --url https://www.example.com [--key e9key_... | --remote] [--env staging]
@@ -81,8 +85,8 @@
         URL), then ./.env. Deploy the new code first.
         Safe to re-run. Exits 1 when an upgrade is blocked or a plugin fails.
         --remote (with --url, or the one custom-domain route in wrangler.jsonc)
-        uses a temporary admin key written to the site's D1 through wrangler
-        and deleted afterwards, for a machine with no admin key (CI). The
+        uses a temporary admin key written to the site's D1 through cf (or
+        wrangler) and deleted afterwards, for a machine with no admin key (CI). The
         same --remote works on status, segment, and install.
         Any other flag is an option of the plugins' upgrades, such as an
         opt-in removal: --drop-name-columns is drop_name_columns. A dry run
@@ -105,9 +109,9 @@
         what fixes it (docs/status.md). Uses every source it can reach:
         --url asks the deployed site (GET /api/admin/status, admin key found
         like upgrade --url) and tries the public key from .env; --db reads a
-        database directly; in a folder with wrangler.jsonc it also checks the
-        Cloudflare account and Worker secrets and, when the site cannot
-        answer, a copy of the D1 schema made with wrangler. Exits 1 on a
+        database directly; in a folder with cloudflare.config.ts (cf) or
+        wrangler.jsonc it also checks the Cloudflare account and Worker
+        secrets and, when the site cannot answer, a copy of the D1 schema. Exits 1 on a
         failed check (--strict: also on a warning).
 
     e9core build-plugins [--out engine9.plugins.js] [--plugins a,b] [--packages a,b] [--check]
@@ -760,7 +764,8 @@ async function main() {
         deploy: args['no-deploy'] ? false : undefined,
         node: args.node === true,
         rotate: args.rotate === true,
-        refreshSchema: args['refresh-schema'] === true
+        refreshSchema: args['refresh-schema'] === true,
+        cli: args.cli && args.cli !== true ? String(args.cli) : undefined
       });
       for (const note of result.notes) console.log(note);
       const envPath = path.join(process.cwd(), '.env');

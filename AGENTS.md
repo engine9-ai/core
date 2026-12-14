@@ -69,7 +69,7 @@ the site.
 
 `npx e9core setup --remote` is the one production setup path, on a laptop,
 in CI, and in an agent session. It decides from the target (the D1 tables,
-`wrangler secret list`), creates only what is missing, never replaces an
+the Worker's secret list), creates only what is missing, never replaces an
 existing key or secret without `--rotate`, and touches no local database or
 `.env`. Do not write a guard script around it, run it in a scratch folder,
 or add a fallback that makes a secret. When a site has no terminal, use the
@@ -125,27 +125,53 @@ it. Do not put other rules in that trigger or copy it for a new behavior.
 
 `dumpSqliteFile` ([bin/setup.js](bin/setup.js)) and `e9core sqlite-ddl` both
 emit that trigger when the schema has `modified_at`. `npx e9core setup`
-builds a fresh default install in a temporary folder, loads its dump with
-`wrangler d1 execute <database> --file` (`--local` or `--remote`), and
-deletes it. Setup keeps no schema file. That command uses D1's import API.
-Use it for any SQL this package generates.
+builds a fresh default install in a temporary folder, loads its dump, and
+deletes it. Setup keeps no schema file. How it loads depends on the
+project's Cloudflare CLI ([Cloudflare CLI](#cloudflare-cli-cf-and-wrangler)):
 
-`wrangler d1 migrations apply` is a different request. It does not concatenate
-migration files. For each file it appends
-`INSERT INTO "d1_migrations" (name) values ('…')` and posts that one string to
-D1 `/query`. `/query` treats the `;` inside `CREATE TRIGGER … begin … end` as
-the end of the statement, so the ledger insert arrives as a fragment and the
-call fails with `incomplete input: SQLITE_ERROR [code: 7500]`. The same bytes
-through `execute --file` succeed. A migration with no trigger can still use
-`migrations apply`. To record a ledger row for an engine9 schema file, import
-the file, then insert the name in a separate statement.
+- cf: the dump's statements go to D1 `/query` (`cf d1 query`, or
+  `cf d1 raw --local`) in requests of whole statements up to 90 KB
+  (`dumpSqliteStatements`, `cfD1Load`).
+- wrangler: `wrangler d1 execute <database> --file` (D1's import API).
 
-Do not explain that 7500 as wrangler bundling several migrations into one
-request, and do not rewrite the trigger so `migrations apply` might accept it.
-The open reports are
-[workers-sdk#15314](https://github.com/cloudflare/workers-sdk/issues/15314)
-and
-[workers-sdk#15690](https://github.com/cloudflare/workers-sdk/issues/15690).
+D1 `/query` used to treat the `;` inside `CREATE TRIGGER … begin … end` as
+the end of the statement, so a statement after a trigger body arrived as a
+fragment: `incomplete input: SQLITE_ERROR [code: 7500]`. That is why setup
+used `--file`, and why `d1 migrations apply` (which appends a
+`d1_migrations` insert and posts to `/query`) failed on these files
+([developer-platform#15](https://github.com/cloudflare/developer-platform/issues/15),
+[#113](https://github.com/cloudflare/developer-platform/issues/113)).
+Cloudflare has fixed it: on 2026-12-14 a remote D1 database took setup's
+whole dump (10 `modified_at` triggers, lowercase `begin`) in one
+`cf d1 query`, and took `d1 migrations apply` with a trigger in the file
+through both cf and wrangler; the triggers fire. Do not rewrite the trigger
+to work around a 7500. If one comes back, collect the SQL and the request
+and report it there; a wrangler project can load the same file with
+`--file`.
+
+## Cloudflare CLI (cf and wrangler)
+
+Cloudflare is replacing wrangler with `cf`. Core supports both while sites
+move; the user guide is [docs/cloudflare-cli.md](docs/cloudflare-cli.md).
+
+- [bin/cloudflareProject.js](bin/cloudflareProject.js) decides which a
+  project uses (`cloudflare.config.ts` → cf, `wrangler.jsonc` → wrangler,
+  neither → cf; `E9_CLOUDFLARE_CLI` or `setup --cli` overrides), reads
+  `cloudflare.config.ts` (a child Node process imports it and prints JSON, so
+  callers stay synchronous), and writes it for a new project.
+- [bin/cfCli.js](bin/cfCli.js) is every cf command core runs. Each takes
+  `run(args, input)`; tests pass a fake (`test/cloudflareCli.test.js`).
+- The wrangler code is unchanged in setup.js, setupKeys.js, status.js,
+  temporaryKey.js, and wranglerProject.js, behind a `cf` branch. It prints a
+  deprecation notice (`wranglerDeprecationNote`). When wrangler support ends,
+  delete those branches; nothing else changes.
+- cf names D1 databases by id. It has no `d1 execute --file` and no
+  `d1 export`. Pass SQL as `--sql=<text>` (cf reads a value starting with
+  `--` as a flag). A Worker that was never deployed cannot take a secret
+  through `cf workers secrets`; setupKeys returns those as `pendingSecrets`
+  and `setup --remote` sends them with the first `cf deploy --secrets-file`.
+  Secret values go on stdin or in that temporary file, never in argv.
+- `--env` is wrangler-only. A cf project has one deployment in core for now.
 
 ## Schemas
 
@@ -165,7 +191,7 @@ upgrade it in the site and redeploy:
 
 ```
 npm install @engine9/schemas@latest
-npx wrangler deploy
+npx cf deploy          # npx wrangler deploy on a wrangler project
 npx e9core upgrade --url https://www.example.com
 ```
 
@@ -271,7 +297,7 @@ a database can be upgraded from directly. To retire an upgrade, raise the
 window past its `since` and delete it. Do not keep an upgrade below its
 package's window.
 
-Do not use `wrangler d1 migrations` for engine9 tables (see below).
+Do not use `d1 migrations` (cf or wrangler) for engine9 tables (see below).
 Additive changes need no upgrade; the reinstall step deploys them.
 
 `e9core upgrade` runs the upgrades of, and reinstalls, only `@engine9/schemas`

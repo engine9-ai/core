@@ -3,11 +3,11 @@
  *
  * Recommended (same platform — content + API together):
  *
- *   Cloudflare:
- *     npx wrangler login
+ *   Cloudflare (cf, Cloudflare's CLI):
  *     npm install @engine9/core @engine9/schemas
+ *     npx cf auth login
  *     npx e9core setup
- *     npx wrangler dev
+ *     npx cf dev
  *
  *   Node.js:
  *     npx e9core setup --node
@@ -20,8 +20,10 @@
  * tables, `wrangler secret list`), creates only what is missing, and
  * touches no local database or .env.
  *
- * The command writes wrangler.jsonc (including the D1 database id), .env,
- * .gitignore, and engine9.db. Do not paste ids into those files. Do not add
+ * The command writes cloudflare.config.ts and wrangler.config.ts (a new
+ * project, which uses cf) or wrangler.jsonc (a project that already uses
+ * wrangler, deprecated), plus .env, .gitignore, and engine9.db. Which CLI:
+ * bin/cloudflareProject.js; the user guide is docs/cloudflare-cli.md. Do not paste ids into those files. Do not add
  * .dev.vars. The SQL it loads into D1 is built in a temporary folder and
  * deleted after the load.
  *
@@ -33,16 +35,28 @@ import { REQUIRED_PLUGINS } from '../lib/requiredPlugins.js';
 import { readEngine9Config } from './buildPlugins.js';
 import { CONTACT_EDITION } from '../api/setupSteps.js';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
 import JSON5 from 'json5';
 import { getPluginUUID } from '../lib/utilities.js';
 import { quoteIdent } from '../lib/sql/sqliteDDL.js';
 import { ensureGitignore, setupKeys, readEnvValue, ENV_ACCOUNT_ID } from './setupKeys.js';
 import { sqliteD1 } from './sqliteD1.js';
 import { d1Rows } from './wranglerProject.js';
+import {
+  cfConfigFile,
+  cfConfigSource,
+  cfProject,
+  clearCfConfigCache,
+  CLOUDFLARE_CLI_GUIDE,
+  cloudflareTool,
+  wranglerBundlerConfigSource,
+  wranglerDeprecationNote
+} from './cloudflareProject.js';
+import { cfD1Create, cfD1Load, cfD1TableNames, cfDeploy, cfRunner, cfWhoami } from './cfCli.js';
 
 const WORKER_MAIN = 'node_modules/@engine9/core/cloudflare/worker.js';
 const PLUGINS_MODULE = 'engine9.plugins.js';
@@ -65,11 +79,13 @@ The wizard and these local commands run on the development machine.
 Production Cloudflare deploy is --remote, or the deploy step.
 
   Cloudflare (production on Cloudflare; develop locally):
-    npx wrangler login
     npm install @engine9/core @engine9/schemas
+    npx cf auth login          (once; cf is Cloudflare's CLI, setup installs it)
     npx e9core setup
-    npx wrangler dev
+    npx cf dev
     Open the wizard: npx e9core serve  (prints /setup?token=…).
+    A project that has wrangler.jsonc keeps using wrangler (deprecated).
+    Moving it to cf: node_modules/@engine9/core/docs/cloudflare-cli.md
 
   Your own servers (production on Node.js you run; develop locally):
     npm install @engine9/core @engine9/schemas
@@ -88,7 +104,7 @@ Advanced: HTML on one host and the API on another — see docs/deploy.md
 Options most people use:
 
   --name <worker>     Worker name, and a new project's account id. Default: the
-                      name in wrangler.jsonc, else my-site.
+                      name in cloudflare.config.ts or wrangler.jsonc, else my-site.
                       A project that already has E9_ACCOUNT_ID keeps it
   --remote            Production database, Cloudflare secrets, and deploy.
                       Touches no local database and no .env
@@ -97,7 +113,9 @@ Options most people use:
 
 Other flags:
 
-  --d1 <database>     D1 name. Default: the DB binding in wrangler.jsonc, else engine9
+  --d1 <database>     D1 name. Default: the DB binding in the project file, else engine9
+  --cli cf|wrangler   Cloudflare CLI for a new project. Default: cf. wrangler is
+                      deprecated (E9_CLOUDFLARE_CLI does the same)
   --no-deploy         With --remote, update the database and secrets but do not deploy
   --refresh-schema    Load tables again. Only safe on an empty database
   --rotate            Replace the API keys and signing secrets (with --remote:
@@ -105,7 +123,8 @@ Other flags:
   --db <url>          sqlite:// file used before the data is copied to D1
                       With --node, mysql://user:pass@host/dbname also works
 
-setup writes wrangler.jsonc (Cloudflare path), .env (including API keys and
+setup writes the Cloudflare project file (cloudflare.config.ts, or
+wrangler.jsonc on a wrangler project), .env (including API keys and
 E9_SETUP_TOKEN), and the database. It keeps a database id that is already
 filled in. The local database needs knex and better-sqlite3; setup installs
 them if they are missing. --remote needs neither.
@@ -166,8 +185,9 @@ export function removeLegacySchemaFile(cwd) {
 
 /**
  * Installs the default plugins into a new SQLite file in a temporary folder,
- * dumps it, and hands the SQL file to load(path). The folder is deleted
- * afterwards, whatever load does. Returns the tables the SQL creates.
+ * dumps it, and hands the SQL file and its statements to
+ * load(path, statements). The folder is deleted afterwards, whatever load
+ * does. Returns the tables the SQL creates.
  */
 async function withFreshSchemaSql({ cwd, pluginId, name, account }, load) {
   const dir = mkdtempSync(path.join(tmpdir(), 'e9core-schema-'));
@@ -181,10 +201,11 @@ async function withFreshSchemaSql({ cwd, pluginId, name, account }, load) {
     } finally {
       d1.close();
     }
-    const sql = dumpSqliteFile(dbFile);
+    const statements = dumpSqliteStatements(dbFile);
+    const sql = dumpSql(statements);
     const sqlPath = path.join(dir, 'schema.sql');
     writeFileSync(sqlPath, sql);
-    await load(sqlPath);
+    await load(sqlPath, statements);
     return [...sql.matchAll(/^CREATE TABLE (?:IF NOT EXISTS )?["`]?(\w+)/gim)].map((m) => m[1]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -193,11 +214,21 @@ async function withFreshSchemaSql({ cwd, pluginId, name, account }, load) {
 
 /**
  * Schema + rows, without PRAGMA/BEGIN lines D1 rejects.
- * Includes modified_at triggers. Load with `wrangler d1 execute --file`
- * (D1 import). `wrangler d1 migrations apply` posts to /query and appends a
- * d1_migrations insert, which /query rejects after a trigger body.
+ * Includes modified_at triggers. A wrangler project loads it with
+ * `wrangler d1 execute --file` (D1 import); a cf project sends the statements
+ * to /query (bin/cfCli.js), which accepts the triggers since Cloudflare fixed
+ * its statement splitter (checked 2026-12-14; AGENTS.md).
  */
 export function dumpSqliteFile(filePath) {
+  return dumpSql(dumpSqliteStatements(filePath));
+}
+
+function dumpSql(statements) {
+  return [DUMP_HEADER, ...statements, ''].join('\n');
+}
+
+/** The dump as whole statements (a trigger with its body is one), each ending in `;`. */
+export function dumpSqliteStatements(filePath) {
   const db = new DatabaseSync(filePath, { readOnly: true });
   try {
     const objects = db.prepare(
@@ -205,7 +236,7 @@ export function dumpSqliteFile(filePath) {
        WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'
        ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 ELSE 2 END, name`
     ).all();
-    const lines = [DUMP_HEADER];
+    const lines = [];
     for (const obj of objects) {
       if (obj.type === 'table') {
         lines.push(`${obj.sql};`);
@@ -221,8 +252,7 @@ export function dumpSqliteFile(filePath) {
         lines.push(`${obj.sql};`);
       }
     }
-    lines.push('');
-    return lines.join('\n');
+    return lines;
   } finally {
     db.close();
   }
@@ -334,18 +364,28 @@ function defaultExec(args, cwd) {
   return spawnSync('npx', args, { cwd, encoding: 'utf8' });
 }
 
+/*
+  Whether `name` resolves from this package (core's own folder up to the
+  root), checked on disk. Not with import(): Node remembers a package that
+  failed to resolve for the rest of the process, so after the install below
+  the database code's own `import 'knex'` failed, and a new site's first
+  setup stopped with "Cannot find package …/knex/index.js".
+*/
+export function packageInstalled(name, from = path.dirname(fileURLToPath(import.meta.url))) {
+  let dir = from;
+  for (;;) {
+    if (existsSync(path.join(dir, 'node_modules', name, 'package.json'))) return true;
+    const parent = path.dirname(dir);
+    if (parent === dir) return false;
+    dir = parent;
+  }
+}
+
 /** knex and the SQL driver are optional peers. Install them into the site if missing. */
 export async function ensureDatabaseDrivers(cwd, dbUrl) {
   const mysql = /^mysql/i.test(String(dbUrl || ''));
   const names = mysql ? ['knex', 'mysql2'] : ['knex', 'better-sqlite3'];
-  const missing = [];
-  for (const name of names) {
-    try {
-      await import(name);
-    } catch {
-      missing.push(name);
-    }
-  }
+  const missing = names.filter((name) => !packageInstalled(name));
   if (!missing.length) return missing;
   const result = spawnSync('npm', ['install', '--save', ...missing], {
     cwd,
@@ -386,6 +426,11 @@ function execOk(result, what) {
  */
 export async function setup(options = {}) {
   const cwd = options.cwd || process.cwd();
+  // A cf project (cloudflareProject.js decides: cloudflare.config.ts, or a new
+  // project) takes the cf path. Everything below is the wrangler path.
+  if (!options.node && !/^mysql/i.test(String(options.db || '')) && cloudflareTool(cwd, { cli: options.cli }) === 'cf') {
+    return setupWithCf({ ...options, cwd });
+  }
   const exec = options.exec || defaultExec;
   const wranglerPath = path.join(cwd, 'wrangler.jsonc');
   const existingCfg = options.node ? null : readJsonc(wranglerPath);
@@ -457,6 +502,7 @@ export async function setup(options = {}) {
     throw new Error('MySQL is the Node path: npx e9core setup --node --db mysql://user:pass@host/dbname');
   }
 
+  notes.push(wranglerDeprecationNote(cwd));
   let cfg = existingCfg || {};
   const envFlag = envName ? ['--env', envName] : [];
   if (envName && !options.remote) {
@@ -567,6 +613,258 @@ export async function setup(options = {}) {
   }
 
   return { notes, pluginId, databaseId };
+}
+
+/* ------------------------------------------------------------- cf path */
+
+/* What setup writes for a cf project: the bundler files and the local state cf keeps. */
+const CF_GITIGNORE = ['.cloudflare'];
+const CF_PACKAGES = ['cf', 'wrangler'];
+
+/* The account a cf project runs under: the same rules as projectAccount, read from cloudflare.config.ts. */
+export function cfProjectAccount(project, name = 'my-site') {
+  const vars = project?.vars || {};
+  const hasDatabase = Boolean(project?.databaseId);
+  const accountId = vars.E9_ACCOUNT_ID || (hasDatabase ? 'cloudflare' : name);
+  return {
+    accountId,
+    accountHandle: vars.E9_ACCOUNT_HANDLE || accountId,
+    pluginId: vars.E9_PLUGIN_ID || '',
+    writeAccountId: Boolean(vars.E9_ACCOUNT_ID) || !hasDatabase
+  };
+}
+
+/* cf runs the build with wrangler's bundler (wrangler.config.ts). Both are the site's devDependencies. */
+export function ensureCfPackages(cwd, { spawn = spawnSync } = {}) {
+  const missing = CF_PACKAGES.filter((name) => !existsSync(path.join(cwd, 'node_modules', name, 'package.json')));
+  if (!missing.length) return missing;
+  const result = spawn('npm', ['install', '--save-dev', ...missing], { cwd, encoding: 'utf8' });
+  if (!result || result.status !== 0) {
+    const detail = (result?.stderr || result?.stdout || '').trim();
+    throw new Error(`Could not install ${missing.join(' ')}. Install them yourself: npm install --save-dev ${missing.join(' ')}\n${detail}`.trim());
+  }
+  return missing;
+}
+
+/* Folders whose .js files "type" does not change for Node: dependencies, tool state, browser files. */
+const NOT_NODE_SOURCE = new Set(['node_modules', '.git', '.e9core', '.wrangler', '.cloudflare', 'public', 'dist', 'build']);
+
+/* The project's own .js files (not generated ones), a few folders deep. */
+export function ownJsFiles(cwd, depth = 3) {
+  const found = [];
+  const walk = (dir, level) => {
+    let entries = [];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (found.length >= 5) return;
+      if (entry.isDirectory()) {
+        if (level < depth && !NOT_NODE_SOURCE.has(entry.name)) walk(path.join(dir, entry.name), level + 1);
+      } else if (/\.js$/.test(entry.name) && entry.name !== PLUGINS_MODULE) {
+        found.push(path.relative(cwd, path.join(dir, entry.name)));
+      }
+    }
+  };
+  walk(cwd, 0);
+  return found;
+}
+
+/*
+  cf loads cloudflare.config.ts (that exact name) as an ES module, so the
+  project's package.json needs "type": "module". `npm init -y` writes
+  "type": "commonjs", so a new project nearly always starts there: setup
+  switches it when the project has no .js files of its own that the switch
+  would change. Otherwise the choice is the site's, and setup stops first.
+*/
+export function ensureModulePackage(cwd) {
+  const file = path.join(cwd, 'package.json');
+  const pkg = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+  if (pkg.type === 'module') return '';
+  if (pkg.type === 'commonjs') {
+    const own = ownJsFiles(cwd);
+    if (own.length) {
+      throw new Error(
+        `package.json says "type": "commonjs", and cf needs "type": "module" (it loads cloudflare.config.ts as an ES module). Setup does not change it, since Node would read ${own.join(', ')} differently. Rename those to .cjs (or convert them) and set "type": "module", or keep wrangler for now: npx e9core setup --cli wrangler`
+      );
+    }
+  }
+  const was = pkg.type;
+  pkg.type = 'module';
+  writeFileSync(file, `${JSON.stringify(pkg, null, 2)}\n`);
+  return `Set "type": "module" in package.json${was ? ` (it was "${was}")` : ''}: cf loads cloudflare.config.ts as an ES module.`;
+}
+
+function cfLoginHelp(detail) {
+  return `cf is not logged in to Cloudflare. Log in once (it opens a browser): npx cf auth login${detail ? `\n${detail}` : ''}`;
+}
+
+/*
+  The account cf commands run under. One account on the login: that one (and
+  a new cloudflare.config.ts pins it). Several: CLOUDFLARE_ACCOUNT_ID or the
+  config's accountId must say which, since a guess could put the database on
+  the wrong account.
+*/
+function cfAccountFor(who, project, env = process.env) {
+  if (project?.accountId) return project.accountId;
+  if (env.CLOUDFLARE_ACCOUNT_ID) return env.CLOUDFLARE_ACCOUNT_ID;
+  if (who.accounts.length === 1) return who.accounts[0].id;
+  const list = who.accounts.map((a) => `  ${a.id}  ${a.name}`).join('\n');
+  throw new Error(
+    `This Cloudflare login can use ${who.accounts.length} accounts. Say which one owns the site, then run setup again:\n  CLOUDFLARE_ACCOUNT_ID=<id> npx e9core setup\n${list}`
+  );
+}
+
+/**
+ * The cf path of `setup`: the same steps as the wrangler path, with
+ * cloudflare.config.ts in place of wrangler.jsonc and `cf` in place of
+ * wrangler. `options.cfRun` replaces the cf runner (tests).
+ */
+async function setupWithCf(options) {
+  const { cwd } = options;
+  if (options.env) {
+    throw new Error(
+      `--env ${options.env} names a wrangler environment. A cf project has one deployment in e9core for now; run without --env. Projects with wrangler environments keep wrangler until then (see ${CLOUDFLARE_CLI_GUIDE}).`
+    );
+  }
+  let project = cfConfigFile(cwd) ? cfProject(cwd) : null;
+  const name = options.name || project?.workerName || 'my-site';
+  // A new cf project's database is named after its Worker, so two sites on one
+  // account never share one (wrangler projects default to "engine9").
+  const databaseName = options.d1 || project?.databaseName || name;
+  const account = cfProjectAccount(project, name);
+  const { accountId } = account;
+  const pluginId = account.pluginId || getPluginUUID(account.accountHandle, 'website');
+  const notes = [];
+  const statePath = path.join(cwd, '.e9core', 'setup.json');
+  const state = existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) : {};
+
+  mkdirSync(path.join(cwd, '.e9core'), { recursive: true });
+  const gitignorePath = path.join(cwd, '.gitignore');
+  const gitignore = existsSync(gitignorePath) ? readFileSync(gitignorePath, 'utf8') : '';
+  writeFileSync(
+    gitignorePath,
+    ensureGitignore(gitignore, ['.env', '.env.*', '!.env.example', '.dev.vars', '.e9core', 'engine9.db', ...CF_GITIGNORE, PLUGINS_MODULE])
+  );
+
+  if (!options.cfRun) {
+    const installed = ensureCfPackages(cwd);
+    if (installed.length) notes.push(`Installed ${installed.join(' and ')} (devDependencies).`);
+  }
+  let run = options.cfRun || cfRunner(cwd, { accountId: project?.accountId });
+
+  let databaseId = project?.databaseId || '';
+  if (!databaseId) {
+    // Everything that can stop a new project is checked before the database is created.
+    const typeNote = project ? '' : ensureModulePackage(cwd);
+    if (typeNote) notes.push(typeNote);
+    const who = cfWhoami(run);
+    // CI logs in with an API token and names the account; that is enough even
+    // when the token may not read the user (whoami).
+    const tokenLogin = Boolean(process.env.CLOUDFLARE_API_TOKEN && process.env.CLOUDFLARE_ACCOUNT_ID);
+    if (!who.ok && !tokenLogin) throw new Error(cfLoginHelp(who.detail));
+    const cloudflareAccount = cfAccountFor(who, project);
+    if (!options.cfRun && !project?.accountId) run = cfRunner(cwd, { accountId: cloudflareAccount });
+    const label = who.accounts.find((a) => a.id === cloudflareAccount)?.name || cloudflareAccount;
+    notes.push(`Cloudflare account: ${label}${who.email ? ` (logged in as ${who.email})` : ''}.`);
+    const made = cfD1Create(run, databaseName);
+    databaseId = made.id;
+    if (project) {
+      throw new Error(
+        `${project.file} has no D1 binding named DB. The database "${databaseName}" is ${databaseId}${made.created ? ' (just created)' : ''}. Add it under worker.env, then run setup again:\n  DB: bindings.d1({ name: "${databaseName}", id: "${databaseId}" }),`
+      );
+    }
+    const config = mergeWranglerConfig({}, { name, databaseName, databaseId, domain: options.domain || '' });
+    writeFileSync(
+      path.join(cwd, 'cloudflare.config.ts'),
+      cfConfigSource({
+        name,
+        main: config.main,
+        compatibilityDate: config.compatibility_date,
+        databaseName,
+        databaseId,
+        accountVar: account.writeAccountId ? accountId : '',
+        accountId: cloudflareAccount,
+        domain: options.domain || '',
+        superadminsFromEnv: true
+      })
+    );
+    if (!existsSync(path.join(cwd, 'wrangler.config.ts'))) {
+      writeFileSync(path.join(cwd, 'wrangler.config.ts'), wranglerBundlerConfigSource({ alias: config.alias, buildCommand: config.build.command }));
+    }
+    clearCfConfigCache();
+    project = cfProject(cwd);
+    notes.push(
+      `${made.created ? 'Created' : 'Using'} D1 database "${databaseName}" (${databaseId}). Wrote cloudflare.config.ts and wrangler.config.ts.`
+    );
+  } else {
+    notes.push(`Using the D1 database in ${project.file} (${databaseId}).`);
+    const domain = options.domain ? String(options.domain) : '';
+    if (domain && project.url !== `https://${domain}`) {
+      notes.push(`Add the custom domain to ${project.file} (setup does not edit an existing file): worker.domains: ["${domain}"]`);
+    }
+  }
+
+  const removed = removeLegacySchemaFile(cwd);
+  if (removed) notes.push(removed);
+  const needLocal = !options.remote && !options.skipInstall && (options.refreshSchema || !state.schemaLocal);
+  let needRemote = false;
+  if (options.remote && !options.skipInstall) {
+    if (options.refreshSchema) needRemote = true;
+    else {
+      needRemote = !cfD1TableNames(run, databaseId).has('plugin');
+      if (!needRemote) {
+        notes.push(`Production D1 "${databaseName}" already has engine9 tables; loaded nothing. New tables come with: npx e9core upgrade --remote`);
+      }
+    }
+  }
+  if (needLocal) {
+    const dbUrl = options.db || 'sqlite://./engine9.db';
+    const installed = await ensureDatabaseDrivers(cwd, dbUrl);
+    if (installed.length) notes.push(`Installed ${installed.join(' ')}.`);
+    await installLocalDatabase({ cwd, db: dbUrl, pluginId, name, account });
+  }
+  if (needLocal || needRemote) {
+    const tables = await withFreshSchemaSql({ cwd, pluginId, name, account }, (sqlPath, statements) => {
+      if (needLocal) cfD1Load(run, databaseId, statements, { local: true });
+      if (needRemote) cfD1Load(run, databaseId, statements);
+    });
+    const where = [needLocal && 'local D1', needRemote && 'production D1'].filter(Boolean).join(' and ');
+    notes.push(`Loaded ${tables.length} tables into ${where}: ${tables.join(', ')}.`);
+    notes.push(pluginsNote(needRemote ? '--remote' : `--db ${options.db || 'sqlite://./engine9.db'}`, setupInstallList(cwd)));
+    if (needLocal) state.schemaLocal = true;
+  }
+
+  writeFileSync(statePath, `${JSON.stringify(state, null, 2)}\n`);
+
+  let pendingSecrets = {};
+  if (!options.skipKeys) {
+    const keys = await setupKeys({
+      cwd,
+      accountId,
+      d1: options.d1 || undefined,
+      remote: options.remote === true,
+      rotate: options.rotate === true,
+      tool: 'cf',
+      cfRun: run
+    });
+    pendingSecrets = keys.pendingSecrets || {};
+    notes.push(...keys.notes);
+    notes.push(loginButtonNote());
+  }
+
+  if (options.remote && options.deploy !== false) {
+    cfDeploy(run, { secrets: pendingSecrets });
+    notes.push('Deployed the Worker.');
+  } else if (Object.keys(pendingSecrets).length) {
+    notes.push(
+      `The Worker is not deployed yet, so ${Object.keys(pendingSecrets).join(', ')} go up with its first deploy: npx e9core setup --remote`
+    );
+  }
+
+  return { notes, pluginId, databaseId, tool: 'cf' };
 }
 
 /*

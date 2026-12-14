@@ -7,9 +7,20 @@
 #   CLOUDFLARE_ACCOUNT_ID  the account that owns the Worker and its D1 database
 #   E9_SUPERADMINS         optional: comma-separated emails that act as admin
 #                          (they open /api/admin/status in a browser)
-# Repository variable (optional):
-#   SITE_URL               https://www.example.com, when wrangler.jsonc has no
-#                          single custom-domain route
+# Repository variables (optional):
+#   SITE_URL               https://www.example.com, when the project file has
+#                          no single custom domain
+#   SITE_NAME              the Worker name for a new site (default my-site).
+#                          Choose it before the first run and keep it: the
+#                          site's ids derive from it
+#
+# Cloudflare CLI: cf, unless the repository has wrangler.jsonc and no
+# cloudflare.config.ts (wrangler, deprecated: see
+# node_modules/@engine9/core/docs/cloudflare-cli.md). cf uses the same
+# CLOUDFLARE_API_TOKEN. The cloudflare.config.ts setup writes reads
+# E9_SUPERADMINS from this job's environment; a config you wrote yourself
+# needs that line under worker.env:
+#   E9_SUPERADMINS: bindings.text(process.env.E9_SUPERADMINS ?? ""),
 #
 # Every step is safe to re-run. Setup reads what production already has and
 # adds only what is missing; it never replaces a key or a signing secret
@@ -51,7 +62,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24   # cf needs 22.23+ or 24.22+
           cache: npm
 
       - run: npm ci
@@ -62,13 +73,18 @@ jobs:
       - name: Set up production
         env:
           ROTATE: ${{ inputs.rotate && '--rotate' || '' }}
-        run: npx e9core setup --remote --no-deploy $ROTATE
+          SITE_NAME: ${{ vars.SITE_NAME }}
+        run: npx e9core setup --remote --no-deploy ${SITE_NAME:+--name "$SITE_NAME"} $ROTATE
 
+      # cf: cloudflare.config.ts (setup writes it on this runner when the
+      # repository has none). wrangler: wrangler.jsonc.
       - name: Deploy
         env:
           E9_SUPERADMINS: ${{ secrets.E9_SUPERADMINS }}
         run: |
-          if [ -n "$E9_SUPERADMINS" ]; then
+          if [ -f cloudflare.config.ts ]; then
+            npx cf deploy
+          elif [ -n "$E9_SUPERADMINS" ]; then
             npx wrangler deploy --var "E9_SUPERADMINS:$E9_SUPERADMINS"
           else
             npx wrangler deploy

@@ -17,6 +17,8 @@ import {
   upsertEnv
 } from './setupKeys.js';
 import { accountFromWhoami, setup } from './setup.js';
+import { cloudflareTool } from './cloudflareProject.js';
+import { CF_LOGIN_ARGS, cfDevArgs } from './cfCli.js';
 import { cliAccount } from './cliAccount.js';
 
 const WIZARD_FILE = 'wizard.json';
@@ -186,7 +188,19 @@ export async function runSetupStep(answers = {}, ctx = {}) {
     return { host, step: action };
   }
 
+  // cf (cloudflare.config.ts, or a new project) or wrangler (wrangler.jsonc): cloudflareProject.js.
+  const tool = cloudflareTool(cwd);
+
   if (action === 'whoami') {
+    if (tool === 'cf') {
+      const result = await runCommand(['cf', 'auth', 'whoami'], cwd);
+      try {
+        const who = JSON.parse(result.stdout || '{}');
+        return { account: who.authenticated ? who.email || who.accounts?.[0]?.name || '' : '', step: action };
+      } catch {
+        return { account: '', step: action };
+      }
+    }
     const result = await runCommand(['wrangler', 'whoami'], cwd);
     const text = `${result.stdout || ''}\n${result.stderr || ''}`;
     if (result.status !== 0) return { account: '', step: action };
@@ -194,7 +208,7 @@ export async function runSetupStep(answers = {}, ctx = {}) {
   }
 
   if (action === 'login') {
-    await runCommand(['wrangler', 'login'], cwd, { detached: true });
+    await runCommand(tool === 'cf' ? ['cf', ...CF_LOGIN_ARGS] : ['wrangler', 'login'], cwd, { detached: true });
     return { started: true, step: action };
   }
 
@@ -246,7 +260,7 @@ export async function runSetupStep(answers = {}, ctx = {}) {
   if (action === 'preview') {
     const port = ctx.previewPort || 8788;
     const url = `http://127.0.0.1:${port}`;
-    await runCommand(['wrangler', 'dev', '--port', String(port)], cwd, { detached: true });
+    await runCommand(tool === 'cf' ? ['cf', ...cfDevArgs(port)] : ['wrangler', 'dev', '--port', String(port)], cwd, { detached: true });
     return { url, step: action };
   }
 

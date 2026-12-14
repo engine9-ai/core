@@ -50,14 +50,14 @@ version, deploy, then upgrade each database:
 
 ```bash
 npm install @engine9/schemas@latest
-npx wrangler deploy
+npx cf deploy                                         # npx wrangler deploy on a wrangler project
 npx e9core upgrade --url https://www.example.com      # production Cloudflare site (D1)
-npx e9core upgrade --url http://localhost:8787        # local wrangler dev (local D1)
+npx e9core upgrade --url http://localhost:8787        # local cf dev (local D1)
 npx e9core upgrade --db sqlite://./engine9.db         # the local database file, or a Node site's database
 ```
 
 Node commands read plugins from `node_modules` when they start. The Worker
-bundle is rebuilt by wrangler's build step (`e9core setup` put
+bundle is rebuilt by the Cloudflare build step (`e9core setup` put
 `npx e9core build-plugins` there), so the deploy picks up the new schema
 plugins. The deploy does not change the database. `e9core upgrade` does: it
 runs the data upgrades the schema plugins declare, then reinstalls the installed
@@ -155,27 +155,30 @@ same-platform snippet (relative `/api` + public key).
 
 ### Cloudflare (local, then production)
 
-You need Node.js 18+ and a Cloudflare account. Log in once:
-
-```bash
-npx wrangler login
-```
-
-In the project folder:
+You need a Cloudflare account and Node.js 22.23+ or 24.22+ (what Cloudflare's
+CLI, `cf`, needs). In the project folder:
 
 ```bash
 npm install @engine9/core @engine9/schemas
+npx cf auth login        # once; opens a browser. The default permissions are enough
 npx e9core setup
 ```
 
 That command:
 
-- writes `wrangler.jsonc` (including the D1 database id)
+- writes `cloudflare.config.ts` (the Worker, and the D1 database with its id)
+  and `wrangler.config.ts` (bundler settings), and installs `cf` and
+  `wrangler` as devDependencies
 - creates the people tables in local D1
 - creates API keys **and** `E9_SETUP_TOKEN`, writes them to `.env`
 
-Do not hand-edit `wrangler.jsonc` or copy ids into it. Do not add `.dev.vars`.
-If that file exists, Wrangler prefers it and ignores `.env`.
+Do not copy ids into `cloudflare.config.ts` by hand; setup fills them in. Do
+not add `.dev.vars`. If that file exists, the local dev server prefers it and
+ignores `.env`.
+
+A project that already has `wrangler.jsonc` keeps using wrangler (deprecated)
+and keeps working; [cloudflare-cli.md](cloudflare-cli.md) shows how to move it
+to `cf` and lists the commands side by side.
 
 Try it on your machine. The wizard runs locally and is not part of the deployed Worker:
 
@@ -238,7 +241,7 @@ form.
 Use this only when the HTML host cannot run the API (static CDN, separate
 artifact preview, etc.).
 
-1. Stand up engine9 with Cloudflare (`e9core setup` + `wrangler dev` / `--remote`)
+1. Stand up engine9 with Cloudflare (`e9core setup` + `cf dev` / `--remote`)
    or Node (`e9core setup --node` + `e9core serve --api-only`).
 2. Open the local wizard (`npx e9core serve`) and answer where the **production** site will run: Cloudflare or your own servers. Independent hosts is under Advanced.
 3. Copy the **independent hosts** snippet into the page:
@@ -295,6 +298,8 @@ with `--rotate`.
 
 For another wrangler environment, add `--env staging`. It gets `.env.staging`,
 its own keys, and the `DB` binding under `env.staging` in `wrangler.jsonc`.
+This is wrangler only: a `cf` project has one deployment in `e9core` for now
+([cloudflare-cli.md](cloudflare-cli.md#moving-a-wrangler-project-to-cf)).
 `e9core upgrade --url … --env staging` reads its admin key from that file.
 
 To replace them: `npx e9core setup --rotate` (local), and
@@ -375,15 +380,16 @@ commands below.
 
 | Flag | Effect |
 | --- | --- |
-| `--name <worker>` | Cloudflare Worker name, and a new project's `E9_ACCOUNT_ID`. Default: the `name` in `wrangler.jsonc`, else `my-site`. Setup never changes an `E9_ACCOUNT_ID` the project already has |
-| `--d1 <database>` | D1 name. Default: the `DB` binding in `wrangler.jsonc`, else `engine9` |
-| `--domain <host>` | Adds a custom domain route, then use with `--remote` |
+| `--name <worker>` | Cloudflare Worker name, and a new project's `E9_ACCOUNT_ID`. Default: the name in `cloudflare.config.ts` (or `wrangler.jsonc`), else `my-site`. Setup never changes an `E9_ACCOUNT_ID` the project already has |
+| `--d1 <database>` | D1 name. Default: the `DB` binding in `cloudflare.config.ts` (or `wrangler.jsonc`), else `engine9` |
+| `--cli cf\|wrangler` | Cloudflare CLI for a new project. Default `cf`; wrangler is deprecated. `E9_CLOUDFLARE_CLI` does the same |
+| `--domain <host>` | Adds a custom domain, then use with `--remote`. On a cf project setup writes it into a new `cloudflare.config.ts` only; add it to an existing one yourself |
 | `--no-deploy` | With `--remote`, update the database and secrets but do not deploy |
 | `--refresh-schema` | Load tables again (only safe on an empty database) |
 | `--rotate` | Replace the API keys, signing secrets, and setup token in `.env`. With `--remote`, replace that environment's keys and secrets instead, even those only the Worker holds |
-| `--env <name>` | With `--remote`, target that wrangler environment. Keys go to `.env.<name>` |
+| `--env <name>` | With `--remote`, target that wrangler environment (wrangler projects only). Keys go to `.env.<name>` |
 | `--db sqlite://./engine9.db` | The local database `e9core serve` uses. D1 never gets a copy of it |
-| `--node` | Skip Wrangler. Tables and keys go to the SQLite file only |
+| `--node` | Skip Cloudflare. Tables and keys go to the SQLite file only |
 
 ```bash
 npx e9core upgrade --db sqlite://./engine9.db
@@ -397,8 +403,8 @@ npx e9core create-api-key --db sqlite://./engine9.db --name website --scopes pub
 into a database that lacks them, and `install` adds one plugin (an edition
 includes several). For D1, `setup` installs the required plugins into a new
 file in a temporary folder,
-loads its dump with `wrangler d1 execute --file`, prints the tables it
-loaded, and deletes it, so test people in `engine9.db` never reach D1.
+loads its dump (`cf d1 query` on a cf project, `wrangler d1 execute --file`
+on a wrangler project), prints the tables it loaded, and deletes it, so test people in `engine9.db` never reach D1.
 With `--remote`, it loads production only when production D1 has no
 engine9 tables (no `plugin` table); after that, `e9core upgrade` adds new
 tables. Building that file needs neither knex nor better-sqlite3.
@@ -535,7 +541,7 @@ a 401 with `kind: "api_key"`:
 
 `kind: "api_key"` means the site's key was refused, not the person. Signing in
 again never fixes it, and `POST /api/auth/login` fails the same way. The
-Worker also logs one line per rejected key, which `npx wrangler tail` shows:
+Worker also logs one line per rejected key, which `npx cf observability tail --worker <name>` (or `npx wrangler tail`) shows:
 `engine9 api key rejected: unknown_key key_hash=3f9a0c… path=/auth/login origin=…`.
 `key_hash` is the first 12 characters of the key's SHA-256, never the key.
 
@@ -549,14 +555,18 @@ Worker also logs one line per rejected key, which `npx wrangler tail` shows:
 `npx e9core status --url <site>`, run in the site's repository, checks all of
 this: the account, the Worker's secrets, both keys by hash, and whether the
 site accepts the public key ([status.md](status.md)). It still works when the
-site refuses the admin key, through Wrangler. By hand:
+site refuses the admin key, through `cf` (or wrangler). By hand, on a cf
+project (the database id is in `cloudflare.config.ts`):
 
 ```bash
-npx wrangler whoami                 # the account that owns the database_id in wrangler.jsonc?
-npx wrangler d1 info engine9        # fails on the wrong account
+npx cf auth whoami                  # the account that owns the database?
+npx cf d1 get <database id>         # fails on the wrong account
 node --env-file=.env -e "console.log(require('node:crypto').createHash('sha256').update(process.env.E9_PUBLIC_API_KEY).digest('hex'))"
-npx wrangler d1 execute engine9 --remote --command "SELECT name, active, substr(key_hash, 1, 12) AS key_hash FROM api_key"
+npx cf d1 query <database id> --sql="SELECT name, active, substr(key_hash, 1, 12) AS key_hash FROM api_key"
 ```
+
+On a wrangler project: `npx wrangler whoami`, `npx wrangler d1 info engine9`,
+and `npx wrangler d1 execute engine9 --remote --command "…"`.
 
 The public key's hash should be in the list with `active` 1. For the admin
 key, hash `E9_ADMIN_API_KEY` from `.env.production` the same way. A rejected
@@ -570,7 +580,7 @@ npx e9core setup-keys --remote      # add --env staging for another environment
 ```
 
 It sends the keys in `.env.production`, and the public key, to that D1
-database (the one with binding `DB` in `wrangler.jsonc`) again (rows that are already there are left alone) and saves any
+database (the one with binding `DB` in `cloudflare.config.ts` or `wrangler.jsonc`) again (rows that are already there are left alone) and saves any
 secret the Worker lacks. Keys are read from the database on every request, so
 no redeploy is needed. The public key comes from `.env`, else
 `.env.production`, else the committed `public/engine9-config.js`: check that
@@ -578,11 +588,12 @@ it is the one the live page sends. When the admin key exists only as a Worker
 secret, its row cannot be put back without the key: replace it with
 `npx e9core setup-keys --remote --rotate`.
 
-If `wrangler whoami` lists more than one account, add
-`"account_id": "<the account that owns the database>"` to `wrangler.jsonc`
-so Wrangler cannot run a command against the other one.
+If the login can use more than one account, pin the one that owns the
+database: `accountId: "<id>"` in `cloudflare.config.ts` (setup writes it for a
+new project), or `"account_id": "<id>"` in `wrangler.jsonc`.
 
-`npm install @engine9/schemas@latest` then `npx wrangler deploy` is how a
+`npm install @engine9/schemas@latest` then `npx cf deploy` (or
+`npx wrangler deploy`) is how a
 new `@engine9/schemas` version reaches the Worker. Leave the `@engine9/core`
 version as it is when only `@engine9/schemas` changed. The deploy rebuilds
 `engine9.plugins.js` from the `@engine9/schemas` package this project has

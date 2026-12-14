@@ -18,8 +18,13 @@ Call `PersonWorker.installRequiredPlugins()` (or `e9core upgrade` from
 [required plugins](../README.md#the-required-plugins)' rows and tables, then
 `install` (`e9core install --plugin <path>`) for anything else, or
 generate SQL for one schema plugin with `e9core sqlite-ddl --schema …` and load
-it with `wrangler d1 execute --file`. Then serve the people, upsert, and read
-API from a Worker.
+it with `cf d1 query` (or `wrangler d1 execute --file`). Then serve the people,
+upsert, and read API from a Worker.
+
+> Cloudflare is replacing wrangler with `cf`. New projects use `cf`
+> (`cloudflare.config.ts`); a project with `wrangler.jsonc` keeps wrangler,
+> which is deprecated. Both work with every `e9core` command. Moving, and the
+> commands side by side: [docs/cloudflare-cli.md](../docs/cloudflare-cli.md).
 
 > These `e9core …` commands are this package’s CLI. The private server’s
 > WorkerRunner is `e9`, for databases that are already engine9-capable.
@@ -41,11 +46,11 @@ request. Nothing caches them in KV.
 
 ## Install
 
-The usual path writes `wrangler.jsonc` for you, including the D1 database id:
+The usual path writes `cloudflare.config.ts` for you, including the D1 database id:
 
 ```bash
-npx wrangler login
 npm install @engine9/core @engine9/schemas
+npx cf auth login
 npx e9core setup
 npx e9core setup --remote
 ```
@@ -62,7 +67,7 @@ one piece at a time.
 2. **Create the D1 database**
 
    ```bash
-   wrangler d1 create engine9
+   npx cf d1 create --name engine9          # prints its uuid; wrangler: wrangler d1 create engine9
    ```
 
 3. **Generate the schema migration**
@@ -74,16 +79,16 @@ one piece at a time.
    npx e9core install --plugin @engine9/schemas/editions/contact --db sqlite://./engine9.db
    ```
 
-   Or print SQLite DDL for one schema plugin and load it with D1's import API.
-   `sqlite-ddl` emits `modified_at` triggers. `wrangler d1 migrations apply`
-   posts the file to `/query` and then appends a `d1_migrations` insert, and
-   `/query` rejects the statement that follows a trigger
-   (`incomplete input: SQLITE_ERROR [code: 7500]`). See
+   Or print SQLite DDL for one schema plugin and load it. `sqlite-ddl` emits
+   `modified_at` triggers; D1's `/query` accepts them (it used to reject the
+   statement after a trigger body, code 7500, until Cloudflare fixed it;
+   checked 2026-12-14). See
    [Applying schema SQL to D1](../AGENTS.md#applying-schema-sql-to-d1).
 
    ```bash
    npx e9core sqlite-ddl --schema @engine9/schemas/plugin > engine9-plugin.sql
-   wrangler d1 execute engine9 --remote --file engine9-plugin.sql
+   npx cf d1 query <database id> --sql="$(cat engine9-plugin.sql)"
+   # wrangler: wrangler d1 execute engine9 --remote --file engine9-plugin.sql
    ```
 
    > The people pipeline is woven from the `plugin` rows. DDL-only migrations
@@ -110,16 +115,20 @@ one piece at a time.
    The plaintext key (`e9key_...`) is printed once; only its SHA-256 hash is
    stored.
 
-5. **Configure wrangler**
+5. **Configure the Worker**
 
-   `npx e9core setup` writes `wrangler.jsonc` (Worker entry, `nodejs_compat`,
-   the D1 binding, and `E9_ACCOUNT_ID`). Copy from `wrangler.jsonc.example` only
-   when you want the optional KV or R2 bindings. The important parts:
+   `npx e9core setup` writes `cloudflare.config.ts` (Worker entry,
+   `nodejs_compat`, the D1 binding, and `E9_ACCOUNT_ID`) and
+   `wrangler.config.ts` (the aliases and build step below; `cf` bundles with
+   wrangler's bundler). A wrangler project gets all of it in `wrangler.jsonc`.
+   Copy from `wrangler.jsonc.example` only when you want the optional KV or R2
+   bindings (on a cf project, add them as `bindings.kv(…)` / `bindings.r2(…)`
+   in `cloudflare.config.ts`). The important parts:
 
    - `compatibility_flags = ["nodejs_compat"]` (the library uses `node:crypto`
      and `node:buffer`)
    - the bundler aliases below. `astro dev` runs SSR in Node and will not
-     show a missing alias; the failure appears in `wrangler dev` / a workerd
+     show a missing alias; the failure appears in `cf dev` / `wrangler dev` / a workerd
      bundle. Copy the same map into Vite `resolve.alias` when Astro bundles
      the Worker.
 
@@ -145,8 +154,8 @@ one piece at a time.
    Deploying from GitHub Actions, with no terminal: copy
    [`github-deploy.yml.example`](github-deploy.yml.example) to
    `.github/workflows/deploy.yml` ([docs/no-command-line.md](../docs/no-command-line.md)).
-   It runs `e9core setup --remote`, `wrangler deploy`, and
-   `e9core upgrade --remote` on every push.
+   It runs `e9core setup --remote`, `cf deploy` (`wrangler deploy` on a
+   wrangler project), and `e9core upgrade --remote` on every push.
 
 ### Bundler aliases
 
@@ -159,7 +168,8 @@ one piece at a time.
 | `better-sqlite3` | `@engine9/core/cloudflare/unavailable-module` | Same. Node SQLite only. |
 | `i18n-iso-countries` | `i18n-iso-countries/index.js` | `@engine9/schemas/person_address` imports the package root. That root is the Node build, which `require()`s every locale while the module is evaluated. `index.js` is the browser build (`"browser": "index"` in that package). |
 
-`npx e9core setup` writes these aliases into `wrangler.jsonc`.
+`npx e9core setup` writes these aliases into `wrangler.config.ts` (a cf
+project) or `wrangler.jsonc` (a wrangler project).
 
 ### Plugins
 
@@ -171,7 +181,9 @@ does at startup runs at build time instead: `e9core build-plugins` writes
 [How plugins are loaded](../README.md#how-plugins-are-loaded).
 
 `npx e9core setup` wires this so nothing is run by hand. It puts the command
-in wrangler's build step and aliases the Worker's registry import to the file:
+in the bundler's build step (`wrangler.config.ts` on a cf project, which `cf`
+hands to wrangler's bundler; `wrangler.jsonc` on a wrangler project) and
+aliases the Worker's registry import to the file:
 
 ```jsonc
 {
@@ -180,7 +192,7 @@ in wrangler's build step and aliases the Worker's registry import to the file:
 }
 ```
 
-Every `wrangler dev` and `wrangler deploy` regenerates the file; it is
+Every `cf dev` and `cf deploy` (or `wrangler dev` and `wrangler deploy`) regenerates the file; it is
 gitignored. `npx e9core build-plugins --check` fails in CI when a committed
 copy is out of date. Without the alias the Worker has no registry and the
 first plugin use fails with `PLUGIN_CONFIG_INVALID`; a plugin outside the
@@ -206,7 +218,7 @@ Vite (Astro `vite.resolve.alias`) uses the same keys. Match the package root onl
    point `main` at it or wrap `createApi(...)` in your own Worker:
 
    ```bash
-   wrangler deploy
+   npx cf deploy        # wrangler project: npx wrangler deploy
    ```
 
 ## Using the API

@@ -28,8 +28,8 @@ Release notes (what changed, what was retired, and what a site changes at each
 release): [CHANGELOG.md](CHANGELOG.md).
 
 `@engine9/schemas` is a peer of this package. Install both in the site.
-`@engine9/schemas` publishes on its own; upgrade it and redeploy (wrangler
-rebuilds the plugin registry as part of the deploy). A core release is for
+`@engine9/schemas` publishes on its own; upgrade it and redeploy (the
+Cloudflare build rebuilds the plugin registry as part of the deploy). A core release is for
 changes to core. Details: [docs/deploy.md](docs/deploy.md#schemas).
 
 ## Pick a platform
@@ -49,25 +49,25 @@ and no database, you do not need this package. Use
 
 ## Install on Cloudflare
 
-You need a Cloudflare account. Log in once:
-
-```bash
-npx wrangler login
-```
-
-In your project folder:
+You need a Cloudflare account, and Node.js 22.23+ or 24.22+ for Cloudflare's
+CLI, `cf`. In your project folder:
 
 ```bash
 npm install @engine9/core @engine9/schemas
+npx cf auth login                 # once; the default permissions are enough
 npx e9core setup --step plugins   # start with the contact edition (recommended)
 npx e9core setup
 npx e9core serve
 ```
 
 - `setup --step plugins` records which plugins the site starts with (below).
-- `setup` writes `wrangler.jsonc` (Worker entry, D1 binding, database id),
-  creates the tables in local D1, and writes `.env` with API keys,
-  `SESSION_SECRET`, and a one-time setup token.
+- `setup` writes `cloudflare.config.ts` (Worker, D1 binding, database id) and
+  `wrangler.config.ts` (bundler settings), installs `cf` and `wrangler` as
+  devDependencies, creates the tables in local D1, and writes `.env` with API
+  keys, `SESSION_SECRET`, and a one-time setup token.
+- A project that already has `wrangler.jsonc` keeps using wrangler, which is
+  deprecated: Cloudflare is replacing it with `cf`. Moving takes a few
+  commands: [docs/cloudflare-cli.md](docs/cloudflare-cli.md).
 - `serve` starts a local site and prints a `/setup?token=…` URL. Open it. The
   wizard checks your Cloudflare login, starts a local preview, lets you try a
   signup, and can deploy production.
@@ -97,7 +97,7 @@ npx e9core setup --remote --domain www.example.com # also attach a hostname
 `--remote` creates the production D1 database and its tables when they are
 missing. It gives production its own admin key, `SESSION_SECRET` (which
 turns on login), and `AGENT_CREDENTIALS_SECRET`, stores them as Cloudflare
-secrets, and runs `wrangler deploy`. It decides from what production already
+secrets, and runs `cf deploy` (`wrangler deploy` on a wrangler project). It decides from what production already
 has, never from local files, so it is the same command on a laptop, in CI,
 or in an agent session, and a second run changes nothing. The Worker it
 deploys is [`cloudflare/worker.js`](cloudflare/worker.js): pages and `/api`
@@ -109,9 +109,10 @@ No terminal at all, only GitHub and Cloudflare in a browser:
 sets up, deploys, and upgrades on every push. Admins check the site at
 `/api/admin/status` in a browser.
 
-Do not hand-edit `wrangler.jsonc` and do not add a `.dev.vars` file (Wrangler
-prefers it and would ignore `.env`). Running `setup` again is safe; it keeps
-the database and keys you already have.
+`cloudflare.config.ts` is yours to edit; setup only reads it once it exists.
+Do not add a `.dev.vars` file (the local dev server prefers it and would
+ignore `.env`). Running `setup` again is safe; it keeps the database and keys
+you already have.
 
 Technical notes (bundler aliases, KV caches, R2 logs):
 [cloudflare/README.md](cloudflare/README.md).
@@ -479,7 +480,7 @@ Cloudflare put them under `vars` in `wrangler.jsonc`.
 
 | Command                                                      | What it does                                                                                                                                                                                                                                           |
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `npx e9core setup`                                           | Local Cloudflare project: `wrangler.jsonc`, local D1 tables, `.env`                                                                                                                                                                                    |
+| `npx e9core setup`                                           | Local Cloudflare project: `cloudflare.config.ts` (`wrangler.jsonc` on a wrangler project), local D1 tables, `.env`                                                                                                                                                                                    |
 | `npx e9core setup --remote [--domain host]`                  | Production D1, secrets, deploy. Adds only what production lacks; safe to re-run in CI                                                                                                                                                                 |
 | `npx e9core setup --node [--db url]`                         | SQLite (or MySQL) tables and `.env`, no Wrangler                                                                                                                                                                                                       |
 | `npx e9core serve [--api-only] [--setup]`                    | Local site + `/api`; `--setup` reopens the wizard                                                                                                                                                                                                      |
@@ -490,7 +491,7 @@ Cloudflare put them under `vars` in `wrangler.jsonc`.
 | `npx e9core upgrade --url <site>` or `--db <url>`            | Run after every deploy of a new core or schemas: the upgrades the schema plugins declare, then any missing required plugin and a reinstall of the installed schema plugins (`--url` uses `POST /api/admin/upgrade`, so it reaches D1; `--remote` does the same with a temporary admin key, for CI); `--dry-run` shows the plan. See [docs/upgrading.md](docs/upgrading.md) |
 | `npx e9core upgrade --plugin <path> --url <site>`            | Run one plugin's upgrades, then reinstall it (any package; `upgrade` alone touches `@engine9/schemas` only). Plugins declare their own upgrades ([docs/plugin-upgrades.md](docs/plugin-upgrades.md)); `--failed` retries every failed install; `--dry-run --sql` shows the statements |
 | `npx e9core status --url <site>` or `--db <url>`             | Read-only: does the database match the deployed code? Keys, account, upgrades, and every plugin's schema and last install, each with its fix. See [docs/status.md](docs/status.md) |
-| `npx e9core build-plugins [--check]`                         | Write the Cloudflare plugin registry; wrangler runs this in its build step (see below)                                                                                                                                                                 |
+| `npx e9core build-plugins [--check]`                         | Write the Cloudflare plugin registry; the Cloudflare build runs this (see below)                                                                                                                                                                 |
 | `npx e9core catalog build --package <name> --out <dir>`      | Each plugin's catalog entry, its published surface for plugin catalogs, secrets, and task callers; `catalog validate <file>` checks one. See [docs/plugin-catalog.md](docs/plugin-catalog.md) |
 | `npx e9core segment list\|members\|add\|remove --url <site>` or `--db <url>` | Segment membership, including the first admin (`add --segment admin --email …`). `--url` uses the site's API with the admin key, so it reaches D1. See [docs/segments.md](docs/segments.md) |
 
@@ -666,10 +667,11 @@ setDefaultPluginRegistry(createNodePluginRegistry({ cwd: process.cwd() }));
 
 **Cloudflare**: workerd has no filesystem, and a bundler includes only literal
 imports, so the same discovery runs at build time. `e9core setup` puts
-`npx e9core build-plugins` in wrangler's `build.command` and aliases
+`npx e9core build-plugins` in the bundler's `build.command` (`wrangler.config.ts`,
+or `wrangler.jsonc` on a wrangler project) and aliases
 `@engine9/core/plugins/site` to the `engine9.plugins.js` it writes (a gitignored
-build artifact, like the bundle). Every `wrangler dev` and `wrangler deploy`
-regenerates it; nobody runs it by hand. A project that lists
+build artifact, like the bundle). Every `cf dev` and `cf deploy` (or
+`wrangler dev` / `wrangler deploy`) regenerates it; nobody runs it by hand. A project that lists
 `dynamicPluginPackages` cannot build a bundle; `build-plugins` says so.
 
 The bundler resolves each import through the plugin package's `exports`, so

@@ -10,6 +10,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import path from 'node:path';
 import { generateApiKey, generateSigningSecret, hashApiKey, signingSecretProblem } from '../auth/index.js';
 import { workerSecretNames, wranglerProject } from './wranglerProject.js';
+import { cfConfigFile, cfProject, cloudflareTool } from './cloudflareProject.js';
+import { cfD1Find, cfD1Query, cfPutSecret, cfRunner, cfSecretNames } from './cfCli.js';
 
 export const ENV_ADMIN_KEY = 'E9_ADMIN_API_KEY';
 export const ENV_PUBLIC_KEY = 'E9_PUBLIC_API_KEY';
@@ -225,12 +227,23 @@ export async function setupKeys(options = {}) {
   const cwd = options.cwd || process.cwd();
   const local = options.local ?? !options.remote;
   const rotate = options.rotate === true;
-  const wranglerReady = !options.skipWrangler && hasWranglerConfig(cwd);
+  // A cf project (cloudflare.config.ts) or a wrangler one: cloudflareProject.js.
+  const cf = !options.skipWrangler && (options.tool || cloudflareTool(cwd)) === 'cf';
+  const configName = cf ? 'cloudflare.config.ts' : 'wrangler.jsonc/toml';
+  const wranglerReady = !options.skipWrangler && (cf ? Boolean(cfConfigFile(cwd)) : hasWranglerConfig(cwd));
   if (options.remote && !wranglerReady) {
-    throw new Error('setup-keys --remote needs wrangler.jsonc or wrangler.toml in this folder.');
+    throw new Error(
+      cf
+        ? 'setup-keys --remote needs cloudflare.config.ts in this folder. Run npx e9core setup first.'
+        : 'setup-keys --remote needs wrangler.jsonc or wrangler.toml in this folder.'
+    );
   }
-  const d1Name = keysDatabase(cwd, { d1: options.d1, remote: false });
-  const remoteD1Name = options.remote ? keysDatabase(cwd, { d1: options.d1, env: options.env, remote: true }) : '';
+  const cfSite = cf && wranglerReady ? cfSiteFor(cwd, options) : null;
+  const d1Name = cfSite ? cfSite.databaseName : keysDatabase(cwd, { d1: options.d1, remote: false });
+  const remoteD1Name = options.remote ? (cfSite ? cfSite.databaseName : keysDatabase(cwd, { d1: options.d1, env: options.env, remote: true })) : '';
+  const localSql = cfSite
+    ? (sql) => cfD1Query(cfSite.run, cfSite.databaseId(), sql, { local: true })
+    : (sql) => runWrangler(['d1', 'execute', d1Name, '--local', '--command', sql], cwd);
   const state = readState(cwd);
   // Keys earlier releases copied to production, kept until production has its own.
   if (state.remoteApplied && !state.legacyRemote) {
@@ -240,7 +253,7 @@ export async function setupKeys(options = {}) {
 
   let localResult = null;
   if (local) {
-    localResult = await localKeys({ cwd, d1Name, env: options.env, accountId: options.accountId, rotate, state, notes, wranglerReady, applySql: options.applySql });
+    localResult = await localKeys({ cwd, d1Name, env: options.env, accountId: options.accountId, rotate, state, notes, wranglerReady, applySql: options.applySql, localSql, configName });
   }
   const publicKey = localResult ? localResult.publicKey : rotate ? '' : sharedPublicKey(cwd, options.env);
 
@@ -254,7 +267,7 @@ export async function setupKeys(options = {}) {
       state,
       publicKey,
       publicCreated: Boolean(localResult?.created.public),
-      run: options.wrangler || runWrangler
+      io: cfSite ? cfRemoteIo(cfSite) : wranglerRemoteIo({ cwd, d1Name: remoteD1Name, env: options.env, run: options.wrangler || runWrangler })
     });
     notes.push(...remote.notes);
   }
@@ -275,12 +288,69 @@ export async function setupKeys(options = {}) {
     publicKey: publicKey || remote?.publicKey || '',
     notes,
     remote: remote ? { target: remote.target, envPath: remote.envPath, created: remote.created, kept: remote.kept } : null,
+    // cf: secrets for a Worker that is not deployed yet. setup --remote sends them with its first deploy.
+    pendingSecrets: remote?.pending || {},
     reused: !Object.values(created).some(Boolean)
   };
 }
 
+/*
+  The cf project's Worker and D1 database. The database id is looked up only
+  when a command needs it (--d1 names another database than the binding).
+*/
+function cfSiteFor(cwd, options) {
+  const project = cfProject(cwd, options.env);
+  const run = options.cfRun || cfRunner(cwd, { accountId: project?.accountId });
+  const databaseName = options.d1 ? String(options.d1) : project?.databaseName || 'engine9';
+  let id = options.d1 && options.d1 !== project?.databaseName ? '' : project?.databaseId || '';
+  return {
+    run,
+    workerName: project?.workerName || '',
+    databaseName,
+    databaseId() {
+      if (!id) id = cfD1Find(run, databaseName);
+      if (!id) throw new Error(`No D1 database named "${databaseName}" on this Cloudflare account.`);
+      return id;
+    }
+  };
+}
+
+/* What remoteKeys reads and writes on a wrangler project: the same commands as always. */
+function wranglerRemoteIo({ cwd, d1Name, env, run }) {
+  const envFlag = env ? ['--env', String(env)] : [];
+  return {
+    secretNames: () => workerSecretNames((args) => run(args, cwd), envFlag),
+    execSql: (sql) => run(['d1', 'execute', d1Name, '--remote', ...envFlag, '--command', sql], cwd),
+    putSecret: (name, value) => run(['secret', 'put', name, ...envFlag], cwd, value),
+    pending: null
+  };
+}
+
+/*
+  The same on a cf project. A Worker that was never deployed cannot take a
+  secret through `cf workers secrets`, so its secrets wait in `pending` and
+  go up with the first `cf deploy` (setup --remote).
+*/
+function cfRemoteIo(site) {
+  let listed = null;
+  const list = () => {
+    if (!listed) listed = cfSecretNames(site.run, site.workerName);
+    return listed;
+  };
+  const pending = {};
+  return {
+    secretNames: () => list().names,
+    execSql: (sql) => cfD1Query(site.run, site.databaseId(), sql),
+    putSecret: (name, value) => {
+      if (!list().exists) pending[name] = value;
+      else cfPutSecret(site.run, site.workerName, name, value);
+    },
+    pending
+  };
+}
+
 /* This folder's development keys: .env, and their hashes in the local database. */
-async function localKeys({ cwd, d1Name, env, accountId: projectAccountId, rotate, state, notes, wranglerReady, applySql }) {
+async function localKeys({ cwd, d1Name, env, accountId: projectAccountId, rotate, state, notes, wranglerReady, applySql, localSql, configName }) {
   const envPath = path.join(cwd, '.env');
   const gitignorePath = path.join(cwd, '.gitignore');
   const existingEnv = readText(envPath);
@@ -405,7 +475,7 @@ async function localKeys({ cwd, d1Name, env, accountId: projectAccountId, rotate
   } else if (inserts.length && wranglerReady) {
     try {
       for (const sql of inserts) {
-        runWrangler(['d1', 'execute', d1Name, '--local', '--command', sql], cwd);
+        localSql(sql);
       }
       state.localApplied = true;
       notes.push(`Stored key hashes in local D1 database "${d1Name}".`);
@@ -416,11 +486,11 @@ async function localKeys({ cwd, d1Name, env, accountId: projectAccountId, rotate
     }
   } else if (inserts.length) {
     state.pendingSql = inserts;
-    notes.push('No wrangler.jsonc/toml in this folder, so key hashes were not loaded into D1 yet.');
+    notes.push(`No ${configName} in this folder, so key hashes were not loaded into D1 yet.`);
   } else if (state.pendingSql?.length && wranglerReady && !state.localApplied) {
     try {
       for (const sql of state.pendingSql) {
-        runWrangler(['d1', 'execute', d1Name, '--local', '--command', sql], cwd);
+        localSql(sql);
       }
       state.localApplied = true;
       state.pendingSql = [];
@@ -481,9 +551,8 @@ function deployedValue(name, fileText, { force, onWorker, notes, file, make, pro
   nothing. Values it makes are written to .env.<target> on this machine and
   stored as the Worker's secrets.
 */
-function remoteKeys({ cwd, d1Name, env, rotate, state, publicKey, publicCreated, run }) {
+function remoteKeys({ cwd, d1Name, env, rotate, state, publicKey, publicCreated, io }) {
   const target = remoteTarget(env);
-  const envFlag = env ? ['--env', String(env)] : [];
   const filePath = remoteEnvPath(cwd, env);
   const file = path.basename(filePath);
   const existing = readText(filePath);
@@ -504,7 +573,7 @@ function remoteKeys({ cwd, d1Name, env, rotate, state, publicKey, publicCreated,
     );
   }
 
-  const onWorker = rotate ? new Set() : workerSecretNames((args) => run(args, cwd), envFlag);
+  const onWorker = rotate ? new Set() : io.secretNames();
   // The legacy copies on the Worker are the local values: replace them.
   const force = rotate || Boolean(legacy);
   const common = { force, onWorker, notes, file };
@@ -551,17 +620,21 @@ function remoteKeys({ cwd, d1Name, env, rotate, state, publicKey, publicCreated,
   if (Object.keys(known).length) writeFileSync(filePath, upsertEnv(existing, known));
 
   if (sql.length) {
-    run(['d1', 'execute', d1Name, '--remote', ...envFlag, '--command', sql.join(' ')], cwd);
+    io.execSql(sql.join(' '));
     notes.push(`Stored key hashes in the ${target} D1 database "${d1Name}".`);
   }
   const put = Object.entries(values).filter(([, v]) => v.put);
   for (const [name, v] of put) {
-    run(['secret', 'put', name, ...envFlag], cwd, v.value);
+    io.putSecret(name, v.value);
   }
-  if (put.length) {
-    notes.push(
-      `Saved ${put.map(([name]) => name).join(', ')} as ${target} Cloudflare secrets.${admin.value && admin.put ? ` Its admin key is in ${file} (not committed).` : ''}`
-    );
+  const waiting = put.filter(([name]) => io.pending && name in io.pending);
+  const sent = put.filter(([name]) => !(io.pending && name in io.pending));
+  const adminNote = admin.value && admin.put ? ` Its admin key is in ${file} (not committed).` : '';
+  if (sent.length) {
+    notes.push(`Saved ${sent.map(([name]) => name).join(', ')} as ${target} Cloudflare secrets.${adminNote}`);
+  }
+  if (waiting.length) {
+    notes.push(`The ${target} Worker is not deployed yet: ${waiting.map(([name]) => name).join(', ')} go up with its first deploy.${adminNote}`);
   }
   const kept = Object.entries(values).filter(([, v]) => v.kept).map(([name]) => name);
   if (kept.length) {
@@ -588,5 +661,5 @@ function remoteKeys({ cwd, d1Name, env, rotate, state, publicKey, publicCreated,
     delete state.legacyRemote;
     delete state.remoteApplied;
   }
-  return { target, envPath: filePath, created, kept, publicKey: pub.value, notes };
+  return { target, envPath: filePath, created, kept, publicKey: pub.value, notes, pending: io.pending && Object.keys(io.pending).length ? io.pending : null };
 }

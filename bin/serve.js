@@ -36,6 +36,11 @@ const BLOCKED_NAMES = new Set([
   'wrangler.jsonc',
   'wrangler.json',
   'wrangler.toml',
+  'wrangler.config.ts',
+  'cloudflare.config.ts',
+  'cloudflare.config.mts',
+  'cloudflare.config.js',
+  'cloudflare.config.mjs',
   'package.json',
   'package-lock.json'
 ]);
@@ -45,6 +50,7 @@ const BLOCKED_DIRS = new Set([
   '.git',
   '.e9core',
   '.wrangler',
+  '.cloudflare',
   'migrations',
   'bin',
   'test'

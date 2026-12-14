@@ -18,14 +18,14 @@ npx e9core status --db sqlite://./engine9.db         # a Node site or a local da
 | Flag | Meaning |
 | --- | --- |
 | `--url <site>` | Ask the deployed site (`GET /api/admin/status`, admin key found like `upgrade --url`) |
-| `--remote` | Ask the deployed site with a temporary admin key written through wrangler ([upgrading.md](upgrading.md#where-to-run-it)). `--url` defaults to the one custom-domain route in `wrangler.jsonc` |
+| `--remote` | Ask the deployed site with a temporary admin key written through cf (or wrangler) ([upgrading.md](upgrading.md#where-to-run-it)). `--url` defaults to the one custom domain in `cloudflare.config.ts` or `wrangler.jsonc` |
 | `--db <connection>` | Read a database directly |
 | `--account <id>`, `--handle <handle>` | With `--db`: the account id and handle the database was built under. Default `E9_ACCOUNT_ID` and `E9_ACCOUNT_HANDLE` from `.env` or the environment. Without either, the `handle.*` checks are skipped |
-| `--env staging` | A wrangler environment: its D1 binding, its secrets, `.env.staging` |
+| `--env staging` | A wrangler environment: its D1 binding, its secrets, `.env.staging` (wrangler projects only) |
 | `--plugin <path>[,<path>]` | Only these plugins |
 | `--json` | The report as JSON |
 | `--strict` | Exit 1 on a warning too (a failure always exits 1) |
-| `--no-wrangler` | Skip the Cloudflare checks |
+| `--no-wrangler` | Skip the Cloudflare checks (cf or wrangler) |
 
 ## In a browser
 
@@ -46,10 +46,13 @@ It uses every source it can reach and says which in its first line.
   checks the Worker's secrets (by name, and the keys by hash) and whether the
   audit log has a sink. Separately, the command sends the public key from
   `.env` to the site, and compares it with the key the live page sends.
-- **Wrangler**, in a folder with `wrangler.jsonc`. It checks the Cloudflare
-  account Wrangler is logged in to, the Worker's secret names, and the project
-  files. When `--url` is not given, or the site refuses the admin key, it also
-  copies the D1 schema (`wrangler d1 export --no-data`) and the `plugin`,
+- **Cloudflare**, in a folder with `cloudflare.config.ts` (through `cf`) or
+  `wrangler.jsonc` (through wrangler, deprecated; status says so in a `skip`
+  check, `cloudflare.cli`, which `--strict` does not fail on). It checks the
+  Cloudflare account the CLI is logged in to, the Worker's secret names, and
+  the project files. When `--url` is not given, or the site refuses the admin
+  key, it also copies the D1 schema (from `sqlite_master` with cf,
+  `wrangler d1 export --no-data` with wrangler) and the `plugin`,
   `setting`, and `api_key` rows into a temporary SQLite file, then checks that
   copy against this folder's `node_modules`. Plugin setting values stay in D1,
   except the ones status reads (`exclude_pii`, `identifier_store_kind`). The copy has
@@ -70,18 +73,19 @@ when it is not a pass, a `fix`. The site's own report (`GET
 someone with no terminal, where one exists: run the deploy workflow again, or
 run it by hand with a command, options, or "rotate"
 ([no-command-line.md](no-command-line.md)), or a line to add to
-`wrangler.jsonc`.
+`cloudflare.config.ts` (or `wrangler.jsonc`).
 
 | Id | Fails or warns when | Fix it reports |
 | --- | --- | --- |
-| `account.logged_in` | Wrangler is not logged in | `npx wrangler login` |
-| `account.owns_database` | The logged-in account cannot see the `database_id` in `wrangler.jsonc` | Log in to the account that owns it; pin `account_id` |
-| `account.pinned` | More than one account is reachable and `wrangler.jsonc` has no `account_id`, or `account_id` is not one of them | Add `"account_id"` |
+| `account.logged_in` | cf (or wrangler) is not logged in | `npx cf auth login` (wrangler: `npx wrangler login`) |
+| `account.owns_database` | The logged-in account cannot see the D1 database in `cloudflare.config.ts` (or the `database_id` in `wrangler.jsonc`) | Log in to the account that owns it; pin the account |
+| `account.pinned` | More than one account is reachable and the project file pins none (`accountId` in `cloudflare.config.ts`, `account_id` in `wrangler.jsonc`), or the pinned one is not among them | Pin the account |
+| `cloudflare.cli` | Always `skip`, on a wrangler project: wrangler is deprecated | Move to cf: [cloudflare-cli.md](cloudflare-cli.md) |
 | `schema_file.legacy` | `migrations/0001_engine9.sql` is in wrangler's migrations folder | Delete it, or run `npx e9core setup` |
 | `secrets.<NAME>` | `E9_ADMIN_API_KEY`, `E9_PUBLIC_API_KEY`, or `SESSION_SECRET` is not set (warn); `SESSION_SECRET` or `AGENT_CREDENTIALS_SECRET` is set but is not 64 random hex characters (fail); `E9_SETUP_TOKEN` is set in production | Not set: `npx e9core setup-keys --remote`. Malformed: `npx e9core setup-keys --remote --rotate`, since a value only the Worker holds is kept by a plain run |
 | `secrets.<target>.<NAME>` | `SESSION_SECRET` or `AGENT_CREDENTIALS_SECRET` in `.env` (`local`) or `.env.<target>` is not 64 random hex characters | `npx e9core setup-keys`, or `setup-keys --remote` for a deployed environment. Either replaces the value |
 | `audit.configured` | No audit log sink: changes go only to the Worker log | Bind `AUDIT_BUCKET` |
-| `database.copy` | Wrangler could not export the schema or read the rows | Read the detail |
+| `database.copy` | The schema or the rows could not be read from D1 | Read the detail |
 | `handle.default` | Always a pass. No `E9_ACCOUNT_ID` (or `accountId`) was set, so the site runs on a core default (`client`, `cloudflare`, `local`, `my-site`), and that default is its permanent handle | Nothing. If `E9_ACCOUNT_ID` is set later, also set `E9_ACCOUNT_HANDLE` to the default so the ids stay the same |
 | `handle.fingerprint` | The configured account id or handle (or the site's plugin id, when the site sets one) does not match the ids already in the `roles`/`website`/`e9console`/`e9workers`/`e9forms` plugin rows or the admin segment (fail only in effect — reported as `warn`; it does not block requests, but every write under this config lands on a different row than the account's existing data) | Set `accountHandle` (`E9_ACCOUNT_HANDLE`) to the value that produced the existing rows; never change the rows |
 | `core.tables` | `plugin`, `setting`, or `api_key` is missing | `npx e9core upgrade` |

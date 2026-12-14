@@ -7,6 +7,56 @@ Upgrading a database (`e9core upgrade`) is in [docs/upgrading.md](docs/upgrading
 Only releases from the last week are listed here with site steps. Older
 releases have a guide in `docs/upgrade-<version>.md`.
 
+## 1.23.0: Cloudflare's `cf` CLI; wrangler is deprecated
+
+Cloudflare has replaced wrangler with `cf` (1.0 on 2026-12-08). Core now
+supports both. New projects use `cf`. Existing wrangler projects keep working
+and print how to move. The guide is [docs/cloudflare-cli.md](docs/cloudflare-cli.md).
+
+- **New projects use `cf`.** `npx e9core setup` in a folder with no
+  Cloudflare project file:
+  - logs in through `cf` (`npx cf auth login` once);
+  - creates the D1 database named after the Worker;
+  - writes `cloudflare.config.ts` (with the account pinned) and
+    `wrangler.config.ts` (the bundler aliases and the `build-plugins` step);
+  - installs `cf` and `wrangler` as devDependencies;
+  - sets `"type": "module"` (`npm init` writes `"commonjs"`).
+  Everything else is the same as before: `.env`, keys, local D1, and
+  `--remote`.
+- **Every command works with either CLI.** That covers `setup --remote`,
+  `setup-keys`, `upgrade --remote`, `install --remote`, `segment --remote`,
+  `status`, and the wizard (login, account check, local preview). The
+  project's file decides: `cloudflare.config.ts` means cf, `wrangler.jsonc`
+  means wrangler. `E9_CLOUDFLARE_CLI` or `setup --cli` overrides that.
+- **wrangler is deprecated.** `setup` on a wrangler project prints a notice,
+  and `status` shows it as a `skip` check (`cloudflare.cli`), so
+  `status --strict` does not start failing. Nothing else changes. A future
+  major release removes wrangler support, and this file will say so in
+  advance.
+- **D1 triggers now load through `/query`.** D1's `/query` endpoint no
+  longer rejects statements after a `CREATE TRIGGER` body (the old
+  `SQLITE_ERROR [code: 7500]`); this was checked against Cloudflare on
+  2026-12-14. On a cf project, setup sends its schema dump through
+  `cf d1 query`. A wrangler project still uses `--file`.
+- **First deploy on cf.** A Worker that does not exist yet cannot take a
+  secret through `cf workers secrets`, so `setup --remote` uploads the first
+  secrets with `cf deploy --secrets-file`. The temporary file is private and
+  deleted after the deploy. Secret values never appear in a command line.
+- **Fix: a new site's first `setup` no longer fails** with
+  `Cannot find package …/knex/index.js` right after installing knex. Setup
+  now checks for the database drivers on disk, not with `import()`, which
+  Node remembers as missing for the rest of the run.
+- **`cloudflare/github-deploy.yml.example`.** It deploys with `cf` (or
+  wrangler, for a wrangler project), uses Node 24, and takes an optional
+  `SITE_NAME` variable for a new site's Worker name.
+
+| What a site changes | |
+| --- | --- |
+| New site | Nothing: `npx cf auth login`, then `npx e9core setup` |
+| Site on wrangler | Nothing now. When you can: `npm install --save-dev cf && npx cf migrate`, then delete `wrangler.jsonc`, copy `.wrangler/state/v3` to `.cloudflare/state/`, and change deploy commands to `cf deploy` ([steps](docs/cloudflare-cli.md#moving-a-wrangler-project-to-cf)) |
+| Site with wrangler environments (`--env`) | Stay on wrangler for now: a cf project has one deployment in core |
+| Copied `github-deploy.yml.example` | Copy it again when you move to cf, or change `npx wrangler deploy` to `npx cf deploy` and Node to 24 |
+
 ## 1.22.7: a blocked upgrade stops its plugin, not the run
 
 Nothing to change.

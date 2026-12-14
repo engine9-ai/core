@@ -21,9 +21,13 @@ Three repository secrets (GitHub: **Settings**, **Secrets and variables**,
 | `CLOUDFLARE_ACCOUNT_ID` | The account that owns the Worker and its D1 database (Cloudflare dashboard: **Workers & Pages**, right-hand column) |
 | `E9_SUPERADMINS` | Comma-separated emails that act as this site's admin, such as `owner@example.com`. Each must be a named person's address. Optional when the site already has admins in its database |
 
-If `wrangler.jsonc` has no single custom-domain route, also add a repository
-**variable**, `SITE_URL` (`https://www.example.com`), so the upgrade step
-can reach the site.
+Two optional repository **variables**:
+
+- `SITE_NAME`: the Worker name for a new site, such as `festival`
+  (default `my-site`). Choose it before the first run and keep it: the
+  site's ids derive from it, and its D1 database gets the same name.
+- `SITE_URL` (`https://www.example.com`), when the site has no single custom
+  domain in its project file, so the upgrade step can reach the site.
 
 That is all. The API keys, `SESSION_SECRET`, and `AGENT_CREDENTIALS_SECRET`
 are made by the workflow and stored as Worker secrets. Never choose one
@@ -38,7 +42,9 @@ to `.github/workflows/deploy.yml` (GitHub can create the file in the browser:
 1. `npx e9core setup --remote --no-deploy`. It creates the D1 database and
    loads its tables when they are missing. It adds the API keys and signing
    secrets the Worker does not have yet. It never replaces one that exists.
-2. `npx wrangler deploy`, with `E9_SUPERADMINS` from the repository secret.
+2. `npx cf deploy`, with `E9_SUPERADMINS` from the repository secret
+   (`npx wrangler deploy` on a site that still has `wrangler.jsonc`, which is
+   deprecated: [cloudflare-cli.md](cloudflare-cli.md)).
 3. `npx e9core upgrade --remote`. It upgrades the database to the code just
    deployed ([upgrading.md](upgrading.md)). `--remote` writes an admin key to
    D1 that expires after 15 minutes and is deleted when the step ends. No
@@ -97,7 +103,7 @@ account.
 
 Each failing check names a fix that needs no terminal: "run the deploy
 workflow again", "run it by hand with these options", or a line to add to
-`wrangler.jsonc` in GitHub's editor. The command for the same fix is shown
+`cloudflare.config.ts` (or `wrangler.jsonc`) in GitHub's editor. The command for the same fix is shown
 under it.
 
 Upgrades, segment changes, and every other admin route still need the admin
@@ -114,7 +120,7 @@ holds it. That is intended:
 - Status is the browser page above.
 - A command run elsewhere that needs admin access (`e9core status`,
   `segment`, `install`) takes `--remote` in any folder with
-  the site's `wrangler.jsonc` and a Cloudflare token.
+  the site's `cloudflare.config.ts` (or `wrangler.jsonc`) and a Cloudflare token.
 
 To replace the key, run the workflow with `rotate`.
 
@@ -157,9 +163,14 @@ see or copy a key. The site's Domain must also be allowed on Delegate.
 
 - `@engine9/core` and `@engine9/schemas` in `package.json`, and the
   `package-lock.json` committed (`npm ci` installs from it).
-- `wrangler.jsonc` committed. Setup adds what it needs on the runner (the D1
-  database id, the plugin build step). Commit what it adds when you can, so
-  the file in the repository matches the deployed Worker.
+- Nothing else for a new site. On the runner, setup writes
+  `cloudflare.config.ts` and `wrangler.config.ts`, finds the site's D1
+  database by name (it creates it on the first run), and installs `cf` and
+  `wrangler`. Add `cf` and `wrangler` to `devDependencies`, and commit the two
+  config files when you can, so the repository matches the deployed Worker
+  and the runner does less.
+- A site that already has `wrangler.jsonc` committed keeps deploying with
+  wrangler, which is deprecated. Moving it: [cloudflare-cli.md](cloudflare-cli.md).
 
 To pick up a new `@engine9/schemas`, change its version in `package.json`
 and `package-lock.json` (Dependabot can open that pull request) and merge.

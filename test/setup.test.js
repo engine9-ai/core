@@ -101,6 +101,7 @@ describe('setup', () => {
       const result = await setup({
         cwd,
         name: 'festival',
+        cli: 'wrangler',
         skipInstall: true,
         skipKeys: true,
         exec(args) {
@@ -271,6 +272,7 @@ describe('setup', () => {
 describe('setup keeps the account a project already has', () => {
   const run = (cwd, options = {}) => setup({
     cwd,
+    cli: 'wrangler',
     skipInstall: true,
     skipKeys: true,
     exec: () => ({ status: 0, stdout: `database_id = "${DB_ID}"\n` }),

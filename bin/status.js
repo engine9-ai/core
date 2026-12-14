@@ -38,6 +38,8 @@ import { LEGACY_SCHEMA_FILE } from './setup.js';
 import { cliAccount } from './cliAccount.js';
 import { parseWranglerJson, wranglerProject } from './wranglerProject.js';
 import { remoteSiteUrl, withTemporaryAdminKey } from './temporaryKey.js';
+import { cfProject, cloudflareTool, wranglerDeprecationNote } from './cloudflareProject.js';
+import { cfD1Get, cfD1Query, cfD1SchemaSql, cfRunner, cfSecretNames, cfWhoami } from './cfCli.js';
 
 export { parseWranglerJson };
 
@@ -221,32 +223,135 @@ async function wranglerCopyStatus({ exec, cwd, project, envFlag, keys, plugins, 
         tables[table] = results[i]?.results || [];
       });
     }
-    const dbFile = path.join(dir, 'copy.db');
-    loadCopy(dbFile, schemaSql, tables);
-    ensureNodePluginRegistry({ cwd });
-    // The same account id, handle, and plugin id the deployed Worker uses
-    // (cloudflare/worker.js), so the handle checks compare like with like.
-    const vars = project.vars || {};
-    const accountId = vars.E9_ACCOUNT_ID || 'cloudflare';
-    const worker = new PluginWorker({
-      accountId,
-      accountHandle: vars.E9_ACCOUNT_HANDLE || accountId,
-      auth: { database_connection: `sqlite://${dbFile}` }
+    return await statusOfCopy({ dir, cwd, project, schemaSql, tables, keys, plugins, fixTarget, source: 'wrangler copy' });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/* Loads the copied schema and rows into SQLite in `dir` and checks them against this folder's node_modules. */
+async function statusOfCopy({ dir, cwd, project, schemaSql, tables, keys, plugins, fixTarget, source }) {
+  const dbFile = path.join(dir, 'copy.db');
+  loadCopy(dbFile, schemaSql, tables);
+  ensureNodePluginRegistry({ cwd });
+  // The same account id, handle, and plugin id the deployed Worker uses
+  // (cloudflare/worker.js), so the handle checks compare like with like.
+  const vars = project.vars || {};
+  const accountId = vars.E9_ACCOUNT_ID || 'cloudflare';
+  const worker = new PluginWorker({
+    accountId,
+    accountHandle: vars.E9_ACCOUNT_HANDLE || accountId,
+    auth: { database_connection: `sqlite://${dbFile}` }
+  });
+  try {
+    const report = await worker.status({
+      upgrades: 'schema_only',
+      sitePluginId: vars.E9_PLUGIN_ID || undefined,
+      keys,
+      plugins,
+      source,
+      fixTarget,
+      checks: [check('database', 'database.copy', 'pass', `Checked a copy of D1 "${project.databaseName}" (schema, plugin, setting, api_key) against this folder's node_modules`)]
     });
+    return { checks: report.checks, report };
+  } finally {
+    await worker.destroy();
+  }
+}
+
+/* --------------------------------------------------------------- cf */
+
+/*
+  The same checks on a cf project (cloudflare.config.ts), through bin/cfCli.js.
+  cf has no `d1 export`; the schema comes from sqlite_master.
+*/
+function cfAccountChecks({ run, project }) {
+  const checks = [];
+  const who = cfWhoami(run);
+  if (!who.ok) {
+    checks.push(check('account', 'account.logged_in', 'fail', 'cf is not logged in to Cloudflare', { fix: 'npx cf auth login' }));
+    return { checks, ok: false };
+  }
+  const ids = who.accounts.map((a) => a.id);
+  const pinned = project.accountId || process.env.CLOUDFLARE_ACCOUNT_ID || null;
+  checks.push(check('account', 'account.logged_in', 'pass', `cf is logged in (${ids.length} account${ids.length === 1 ? '' : 's'})`, { data: { accounts: ids } }));
+  if (pinned && ids.length && !ids.includes(pinned)) {
+    checks.push(
+      check('account', 'account.pinned', 'fail', `accountId ${pinned} is not an account this login can use`, { fix: 'npx cf auth login with a user on that account' })
+    );
+  } else if (!pinned && ids.length > 1) {
+    checks.push(
+      check('account', 'account.pinned', 'warn', `${ids.length} Cloudflare accounts are reachable and ${project.file} has no accountId`, {
+        detail: 'cf may run a command against the wrong account.',
+        fix: `Add accountId: "<the account that owns the database>" to ${project.file}`,
+        data: { accounts: ids }
+      })
+    );
+  } else {
+    checks.push(check('account', 'account.pinned', 'pass', pinned ? `accountId is pinned (${pinned})` : 'One Cloudflare account is reachable'));
+  }
+  try {
+    if (!project.databaseId) throw new Error(`${project.file} has no DB binding`);
+    cfD1Get(run, project.databaseId);
+  } catch (err) {
+    checks.push(
+      check('account', 'account.owns_database', 'fail', `The logged-in account cannot see D1 database "${project.databaseName}"${project.databaseId ? ` (${project.databaseId})` : ''}`, {
+        detail: String(err?.message || err),
+        fix: `Log in to the account that owns it (npx cf auth login), and pin it with accountId in ${project.file}`
+      })
+    );
+    return { checks, ok: false };
+  }
+  checks.push(check('account', 'account.owns_database', 'pass', `The logged-in account owns D1 database "${project.databaseName}"`));
+  return { checks, ok: true };
+}
+
+function cfSecretChecks({ run, project }) {
+  let listed;
+  try {
+    listed = cfSecretNames(run, project.workerName);
+  } catch (err) {
+    return [check('secrets', 'secrets.list', 'skip', 'Could not list the Worker secrets', { detail: String(err?.message || err) })];
+  }
+  const checks = REQUIRED_SECRETS.map((name) =>
+    listed.names.has(name)
+      ? check('secrets', `secrets.${name}`, 'pass', `${name} is a Worker secret`)
+      : check('secrets', `secrets.${name}`, 'warn', `${name} is not a Worker secret`, { fix: 'npx e9core setup --remote' })
+  );
+  if (listed.names.has('E9_SETUP_TOKEN')) {
+    checks.push(
+      check('secrets', 'secrets.E9_SETUP_TOKEN', 'warn', 'E9_SETUP_TOKEN is a Worker secret; production does not use it', {
+        fix: `npx cf workers secrets delete E9_SETUP_TOKEN --worker ${project.workerName}`
+      })
+    );
+  }
+  return checks;
+}
+
+async function cfCopyStatus({ run, cwd, project, keys, plugins, fixTarget }) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'e9-status-'));
+  try {
+    let schemaSql;
     try {
-      const report = await worker.status({
-        upgrades: 'schema_only',
-        sitePluginId: vars.E9_PLUGIN_ID || undefined,
-        keys,
-        plugins,
-        source: 'wrangler copy',
-        fixTarget,
-        checks: [check('database', 'database.copy', 'pass', `Checked a copy of D1 "${project.databaseName}" (schema, plugin, setting, api_key) against this folder's node_modules`)]
-      });
-      return { checks: report.checks, report };
-    } finally {
-      await worker.destroy();
+      schemaSql = cfD1SchemaSql(run, project.databaseId);
+    } catch (err) {
+      return { checks: [check('database', 'database.copy', 'fail', 'Could not read the D1 schema', { detail: String(err?.message || err) })] };
     }
+    const present = new Set([...schemaSql.matchAll(/create table (?:if not exists )?[`"[]?([A-Za-z0-9_]+)/gi)].map((m) => m[1]));
+    const queries = COPY_QUERIES.filter(([table]) => present.has(table));
+    const tables = {};
+    if (queries.length) {
+      let results;
+      try {
+        results = cfD1Query(run, project.databaseId, queries.map(([, sql]) => sql).join('; '));
+      } catch (err) {
+        return { checks: [check('database', 'database.copy', 'fail', 'Could not read plugin, setting, and api_key rows from D1', { detail: String(err?.message || err) })] };
+      }
+      queries.forEach(([table], i) => {
+        tables[table] = results[i]?.results || [];
+      });
+    }
+    return await statusOfCopy({ dir, cwd, project, schemaSql, tables, keys, plugins, fixTarget, source: 'cf copy' });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -332,7 +437,9 @@ export function renderStatus(report) {
 /**
  * @returns {Promise<object>} the combined report: { ok, summary, sources, checks, ... }
  */
-export async function runStatusCommand(args, { cwd = process.cwd(), exec = defaultExec, fetchImpl = fetch } = {}) {
+export async function runStatusCommand(args, { cwd = process.cwd(), exec = defaultExec, cfRun, fetchImpl = fetch } = {}) {
+  // cloudflare.config.ts → cf checks; wrangler.jsonc → wrangler checks (cloudflareProject.js).
+  const tool = cloudflareTool(cwd);
   const env = args.env && args.env !== true ? String(args.env) : undefined;
   const envFlag = env ? ['--env', env] : [];
   const plugins = args.plugin && args.plugin !== true ? String(args.plugin).split(',').map((p) => p.trim()).filter(Boolean) : undefined;
@@ -391,7 +498,7 @@ export async function runStatusCommand(args, { cwd = process.cwd(), exec = defau
     };
     try {
       report = remote && !explicit
-        ? await withTemporaryAdminKey({ cwd, env, run }, ask)
+        ? await withTemporaryAdminKey({ cwd, env, run, cfRun }, ask)
         : await ask(adminKey({ key: explicit, target: env, url, cwd }));
       siteAnswered = true;
       checks.push(...report.checks);
@@ -407,8 +514,36 @@ export async function runStatusCommand(args, { cwd = process.cwd(), exec = defau
     checks.push(...(await liveKeyChecks({ url, publicKey, fetchImpl })));
   }
 
-  const project = args.wrangler === false || args['no-wrangler'] === true ? null : statusProject(cwd, env);
+  const skipCloudflare = args.wrangler === false || args['no-wrangler'] === true;
+  const cf = !skipCloudflare && tool === 'cf' ? cfProject(cwd, env) : null;
+  if (cf) {
+    const runCf = cfRun || cfRunner(cwd, { accountId: cf.accountId });
+    sources.push(`cf (D1 "${cf.databaseName}")`);
+    checks.push(legacyFileCheck(cwd));
+    const account = cfAccountChecks({ run: runCf, project: cf });
+    checks.push(...account.checks);
+    if (account.ok) {
+      checks.push(...cfSecretChecks({ run: runCf, project: cf }));
+      if (!siteAnswered) {
+        const keys = {};
+        if (publicKey) keys.public = { value: publicKey, source: '.env' };
+        const admin = readEnvValue(readText(remoteEnvPath(cwd)), ENV_ADMIN_KEY);
+        if (admin) keys.admin = { value: admin, source: path.basename(remoteEnvPath(cwd)) };
+        const copied = await cfCopyStatus({ run: runCf, cwd, project: cf, keys, plugins, fixTarget: url ? `--url ${url}` : '--url <site>' });
+        checks.push(...copied.checks);
+        report = report || copied.report;
+      }
+    }
+  }
+  const project = skipCloudflare || tool === 'cf' ? null : statusProject(cwd, env);
   if (project) {
+    // `skip`, not `warn`: the notice shows, and `status --strict` in CI does not start failing.
+    checks.push(
+      check('project', 'cloudflare.cli', 'skip', 'This project uses wrangler, which Cloudflare is replacing with cf', {
+        detail: wranglerDeprecationNote(cwd).split('\n')[0],
+        fix: 'npm install --save-dev cf && npx cf migrate (node_modules/@engine9/core/docs/cloudflare-cli.md)'
+      })
+    );
     sources.push(`wrangler (D1 "${project.databaseName}"${env ? `, --env ${env}` : ''})`);
     checks.push(legacyFileCheck(cwd));
     const account = accountChecks({ exec, cwd, project, envFlag });
@@ -429,7 +564,7 @@ export async function runStatusCommand(args, { cwd = process.cwd(), exec = defau
 
   if (sources.length) checks.push(...envFileSecretChecks(cwd, ['.env', path.basename(remoteEnvPath(cwd, env))]));
   if (!sources.length) {
-    throw new Error('Nothing to check: pass --url <site> or --db <connection>, or run in a folder with wrangler.jsonc');
+    throw new Error('Nothing to check: pass --url <site> or --db <connection>, or run in a folder with cloudflare.config.ts or wrangler.jsonc');
   }
   return {
     ...summarize(checks),

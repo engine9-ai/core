@@ -8,6 +8,7 @@ import path from 'node:path';
 import { ENV_PUBLIC_KEY, readEnvValue } from './setupKeys.js';
 import { parseOriginList } from '../api/origins.js';
 import { readInstallChoice, readWizardState, runSetupStep } from './setupFlow.js';
+import { cfConfigFile } from './cloudflareProject.js';
 
 function readEnvFile(cwd) {
   const file = path.join(cwd, '.env');
@@ -45,7 +46,7 @@ export function createWizard(ctx) {
     }
     const origins = parseOriginList(readEnvValue(env, 'E9_ALLOWED_ORIGINS'));
     const dbFile = existsSync(path.join(cwd, 'engine9.db'));
-    const wrangler = existsSync(path.join(cwd, 'wrangler.jsonc'));
+    const projectFile = cfConfigFile(cwd) || (existsSync(path.join(cwd, 'wrangler.jsonc')) ? 'wrangler.jsonc' : '');
     return {
       host: state.host || '',
       install: readInstallChoice(cwd),
@@ -53,11 +54,11 @@ export function createWizard(ctx) {
       apiOk,
       origins,
       database: dbFile ? 'engine9.db' : '',
-      workerName: wrangler ? 'wrangler.jsonc' : '',
+      workerName: projectFile,
       previewUrl,
       statusLine: [
         dbFile ? 'Database: engine9.db' : '',
-        wrangler ? 'Cloudflare project file: wrangler.jsonc' : '',
+        projectFile ? `Cloudflare project file: ${projectFile}` : '',
         'Wizard is open on this development machine only.'
       ].filter(Boolean).join(' · ')
     };
