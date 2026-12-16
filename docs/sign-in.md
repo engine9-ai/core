@@ -398,6 +398,16 @@ with no server routes of its own, where core's API is the only thing to
 protect. Do not mix the two on one site: a session held in the browser is
 invisible to a server gate.
 
+One exception: **a Login widget inside a frame on another site** (a feedback
+panel or comments box that your origin serves into someone else's page).
+There your cookie is a third-party cookie, which browsers neither keep nor
+send, so the frame must use `session: 'token'` and `mode: 'popup'`. The
+routes that frame calls read the `X-Engine9-Session` header and check it with
+`auth.verifySession(token)`, with the same Level and access rules as the
+cookie. Keep the rest of the site on cookies. See `@engine9/id`'s
+[Inside a frame on another site](../../id/README.md#inside-a-frame-on-another-site);
+Folio's Report a problem panel (`folio-server/src/embed.js`) does this.
+
 ## If you build your own
 
 Try the default Login button first. Most sites that roll their own sign-in
