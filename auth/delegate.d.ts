@@ -168,6 +168,8 @@ export function delegateIdentityUrl(options: {
   brand?: DelegateSignInBrand;
   /** The visitor's email address when the site knows it (`login_hint`); lets Google skip its account chooser. */
   loginHint?: string;
+  /** Absolute URL of the page on this site the person returns to (`page`). Delegate shows its path, so sign-in tabs can be told apart. */
+  page?: string;
   nonce?: string;
   state?: string;
   responseMode?: string;
@@ -360,6 +362,8 @@ export interface DelegateAuth {
     brand?: DelegateSignInBrand;
     /** The visitor's email address when known (`login_hint`). */
     loginHint?: string;
+    /** Absolute URL of the page the person returns to (`page`); Delegate shows its path. */
+    page?: string;
     nonce?: string;
     state?: string;
     responseMode?: string;

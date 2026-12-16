@@ -109,6 +109,7 @@ test('GET /auth/start redirects to Delegate without an API key', async () => {
   assert.equal(q.get('login_hint'), 'ada@example.com');
   assert.equal(q.get('prompt'), 'select');
   assert.equal(q.get('fields'), 'email');
+  assert.equal(q.get('page'), `${SITE}/members`, 'Delegate names the page the person returns to');
   assert.ok(q.get('state') && q.get('nonce'));
   const [login] = res.headers.getSetCookie();
   assert.match(login, /^e9_login=.+HttpOnly; Secure$/);
@@ -173,6 +174,7 @@ test('start ignores an off-site returnTo and a junk login_hint', async () => {
   const q = new URL(res.headers.get('location')).searchParams;
   assert.equal(q.get('login_hint'), null);
   assert.equal(q.get('prompt'), null);
+  assert.equal(q.get('page'), `${SITE}/`, 'an off-site returnTo is never sent on as the page');
   const done = await get(
     `/api/auth/callback?state=${q.get('state')}&delegate_token=${await sign({ nonce: q.get('nonce') })}`,
     { cookie: jar(res) }

@@ -274,6 +274,7 @@ export function delegateIdentityUrl({
   loginProviders,
   brand,
   loginHint,
+  page,
   nonce,
   state,
   responseMode = 'query',
@@ -325,6 +326,9 @@ export function delegateIdentityUrl({
   if (typeof loginHint === 'string' && loginHint.trim()) {
     url.searchParams.set('login_hint', loginHint.trim());
   }
+  // The page on this site the person returns to after the sign-in. Delegate
+  // shows its path (never follows it) so several sign-in tabs can be told apart.
+  if (typeof page === 'string' && page) url.searchParams.set('page', page);
   if (nonce) url.searchParams.set('nonce', nonce);
   if (state) url.searchParams.set('state', state);
   if (responseMode) url.searchParams.set('response_mode', responseMode);
@@ -1102,6 +1106,7 @@ export function createDelegateAuth({
     loginProviders,
     brand,
     loginHint,
+    page,
     nonce,
     state,
     responseMode,
@@ -1122,6 +1127,7 @@ export function createDelegateAuth({
       loginProviders,
       brand,
       loginHint,
+      page,
       nonce,
       state,
       responseMode,

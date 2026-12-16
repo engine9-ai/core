@@ -7,6 +7,17 @@ Upgrading a database (`e9core upgrade`) is in [docs/upgrading.md](docs/upgrading
 Only releases from the last week are listed here with site steps. Older
 releases have a guide in `docs/upgrade-<version>.md`.
 
+## 1.23.2: Delegate names the page a sign-in returns to
+
+- `GET /auth/start` sends Delegate `page`, the address of the page on this
+  site the person comes back to. Delegate shows its path on the sign-in and
+  share screens and in their tab titles, so several waiting sign-in tabs can
+  be told apart. It never sends the browser there; `return_to` is unchanged.
+- `delegateIdentityUrl`, `identityUrl` and `beginLogin` take an optional
+  `page` for sites that build the link themselves.
+
+No site steps.
+
 ## 1.23.1: cf project fixes
 
 - `e9core status`: the audit log fix says how to bind `AUDIT_BUCKET` in

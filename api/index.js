@@ -1140,6 +1140,8 @@ export function createApi({
       loginProviders: signIn.loginProviders,
       brand: signIn.brand,
       loginHint: plausibleEmail(query.login_hint),
+      // The page to come back to, so Delegate can name it (several sign-in tabs look alike otherwise).
+      page: `${origin}${next}`,
       // reason=access_denied comes from an access-denied page and always means
       // the share screen, even on a Delegate that predates `reason`.
       prompt: query.prompt === 'select' || reason ? 'select' : undefined,
