@@ -718,3 +718,29 @@ for (const seed of [1, 2, 3, 4, 5, 6]) {
     }
   });
 }
+
+/* An account whose addresses are not in person_email (MySQL words a missing table "doesn't exist"). */
+test('grant: an address on file in an account with no person_email table is granted; a failed read leaves no person', async () => {
+  const ctx = await setup();
+  await ctx.trustedImport([{ email: 'staff@agency.org' }]);
+  const query = ctx.worker.query.bind(ctx.worker);
+  let failure = null;
+  ctx.worker.query = async (opts) => {
+    if (/from person_email where person_id=/.test(opts?.sql || '') && failure) throw failure;
+    return query(opts);
+  };
+  try {
+    failure = Object.assign(new Error(`${'select email, subscription_status from person_email'} - Table 'fa.person_email' doesn't exist`), { code: 'ER_NO_SUCH_TABLE' });
+    const g = await grant(ctx, 'staff@agency.org', ctx.admin);
+    assert.ok(g.personId);
+    assert.deepEqual(await rolesForEmail(ctx, 'staff@agency.org'), [ctx.admin]);
+
+    await ctx.trustedImport([{ email: 'other@agency.org' }]);
+    const before = await personCount(ctx);
+    failure = new Error('Connection lost: The server closed the connection.');
+    await assert.rejects(() => personForGrant({ worker: ctx.worker, pluginId: ctx.pluginId, email: 'other@agency.org' }), /Connection lost/);
+    assert.equal(await personCount(ctx), before);
+  } finally {
+    ctx.worker.query = query;
+  }
+});

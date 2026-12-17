@@ -71,7 +71,12 @@ export function loginHash(value) {
 const modeCache = new WeakMap();
 
 function isMissingTable(e) {
-  return e?.code === 'DOES_NOT_EXIST' || /does not exist|no such table/i.test(String(e?.message || ''));
+  // DuckDB/Postgres say "does not exist", MySQL "Table 'db.t' doesn't exist" (ER_NO_SUCH_TABLE), SQLite "no such table".
+  return (
+    e?.code === 'DOES_NOT_EXIST' ||
+    e?.code === 'ER_NO_SUCH_TABLE' ||
+    /does not exist|doesn't exist|no such table/i.test(String(e?.message || ''))
+  );
 }
 
 /* Whether the person plugin was last installed by @engine9/schemas 1.15.0 or later. */
@@ -478,10 +483,11 @@ export async function personForGrant({ worker, pluginId, email, remoteInputId = 
   // Before the insert below: a worker that cannot file the address must not leave a blank person.
   if (pluginId && typeof worker.processPeople !== 'function') throw new Error('personForGrant requires a PersonWorker');
   const onFile = await dedupePersonForEmail(worker, address);
+  // Read before the insert too, so a failed read leaves no blank person.
+  const status = pluginId && onFile != null ? await emailStatusOf(worker, onFile, address) : null;
   const personId = await newPerson(worker);
   // The address goes on the new person too (the record it is on keeps its copy).
   if (pluginId) {
-    const status = onFile == null ? null : await emailStatusOf(worker, onFile, address);
     await worker.processPeople({
       pluginId,
       remoteInputId,
