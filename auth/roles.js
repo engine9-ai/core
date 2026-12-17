@@ -10,7 +10,7 @@
     - setMembershipPolicy      who may add/remove themselves or others
     - addPeopleToSegment       add people by email or person_id
     - removePeopleFromSegment  remove people by email or person_id
-    - listSegmentMembers       who is in the segment, with their email
+    - listSegmentMembers       who is in the segment, with sign-in hashes and any stored emails
     - personHasRole            one membership check
 
   The *Segment functions take any segment id; a role is just a segment
@@ -47,7 +47,7 @@ import { v5 as uuidv5 } from 'uuid';
 import { getPluginUUID } from '../lib/utilities.js';
 import { STANDARD_ROLES } from './roleNames.js';
 import { normalizeMembershipPolicy } from './segmentAccess.js';
-import { loginMode, loginTableReady, personForGrant, personForLoginEmail, loginRoleIdsForEmail } from './logins.js';
+import { isMissingTable, loginMode, loginTableReady, personForGrant, personForLoginEmail, loginRoleIdsForEmail } from './logins.js';
 
 export { ROLE_NAMES, STANDARD_ROLES } from './roleNames.js';
 
@@ -419,19 +419,46 @@ export async function listSegmentMembers({ worker, segmentId } = {}) {
   requireWorker(worker, 'listSegmentMembers');
   if (!segmentId) throw new Error('listSegmentMembers requires segmentId');
   const { data } = await worker.query({
-    sql: `select ps.person_id, pe.email
-      from person_segment ps
-      left join person_email pe on pe.person_id=ps.person_id
-      where ps.segment_id=?
-      order by ps.person_id, pe.preference_order, pe.email`,
+    sql: 'select person_id from person_segment where segment_id=? order by person_id',
     values: [segmentId]
   });
   const members = new Map();
   for (const row of data) {
     const id = Number(row.person_id);
-    if (!members.has(id)) members.set(id, { person_id: id, emails: [] });
-    const email = normalizeEmail(row.email);
-    if (email && !members.get(id).emails.includes(email)) members.get(id).emails.push(email);
+    if (!members.has(id)) members.set(id, { person_id: id, emails: [], login_hashes: [] });
+  }
+  const ids = [...members.keys()];
+  // Membership is person_segment alone. Addresses are extra and optional: a
+  // PII-free account has no person_email, and an account before its sign-in
+  // upgrade has no person_login.
+  for (let i = 0; i < ids.length; i += 1000) {
+    const chunk = ids.slice(i, i + 1000);
+    const marks = chunk.map(() => '?').join(',');
+    // The sign-in addresses (hashes) that admit the person: all a PII-free account keeps.
+    try {
+      const { data: logins } = await worker.query({
+        sql: `select person_id, value_hash from person_login
+          where type='email' and state<>'retired' and person_id in (${marks}) order by person_id, value_hash`,
+        values: chunk
+      });
+      for (const row of logins) members.get(Number(row.person_id))?.login_hashes.push(row.value_hash);
+    } catch (e) {
+      if (!isMissingTable(e)) throw e;
+    }
+    // Addresses as data, when the account stores them.
+    try {
+      const { data: emails } = await worker.query({
+        sql: `select person_id, email from person_email where person_id in (${marks}) order by person_id, preference_order, email`,
+        values: chunk
+      });
+      for (const row of emails) {
+        const member = members.get(Number(row.person_id));
+        const email = normalizeEmail(row.email);
+        if (member && email && !member.emails.includes(email)) member.emails.push(email);
+      }
+    } catch (e) {
+      if (!isMissingTable(e)) throw e;
+    }
   }
   return [...members.values()];
 }

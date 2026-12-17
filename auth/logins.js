@@ -70,7 +70,7 @@ export function loginHash(value) {
 
 const modeCache = new WeakMap();
 
-function isMissingTable(e) {
+export function isMissingTable(e) {
   // DuckDB/Postgres say "does not exist", MySQL "Table 'db.t' doesn't exist" (ER_NO_SUCH_TABLE), SQLite "no such table".
   return (
     e?.code === 'DOES_NOT_EXIST' ||

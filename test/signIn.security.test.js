@@ -22,7 +22,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert';
 import crypto from 'node:crypto';
 import PersonWorker from '../lib/PersonWorker.js';
-import { ensureRoleSegments, roleSegmentId } from '../auth/roles.js';
+import { ensureRoleSegments, listSegmentMembers, roleSegmentId } from '../auth/roles.js';
 import { getPluginUUID, getVersionedUUID } from '../lib/utilities.js';
 import { createDefaultIdentifierStore } from '../lib/id/index.js';
 import { applyWebsitePlugins, ensurePluginRow } from '../test/helpers/applySchemas.js';
@@ -743,4 +743,21 @@ test('grant: an address on file in an account with no person_email table is gran
   } finally {
     ctx.worker.query = query;
   }
+});
+
+/* PII-free: no person_email. A role is still granted, held, and listed, by the sign-in hash alone. */
+test('PII-free: admins are listed and recognized without person_email', async () => {
+  const ctx = await setup();
+  await grant(ctx, 'staff@agency.org', ctx.admin);
+  const withTable = await listSegmentMembers({ worker: ctx.worker, segmentId: ctx.admin });
+  assert.deepEqual(withTable.map((m) => m.login_hashes), [[sha('staff@agency.org')]]);
+
+  await grant(ctx, 'second@agency.org', ctx.admin);
+  await ctx.worker.query({ sql: 'drop table person_email' });
+  const members = await listSegmentMembers({ worker: ctx.worker, segmentId: ctx.admin });
+  assert.equal(members.length, 2);
+  assert.deepEqual(members.map((m) => m.login_hashes[0]).sort(), [sha('second@agency.org'), sha('staff@agency.org')].sort());
+  assert.deepEqual(members.map((m) => m.emails), [[], []]);
+  assert.deepEqual(await rolesForEmail(ctx, 'second@agency.org'), [ctx.admin]);
+  assert.deepEqual(await rolesForEmail(ctx, 'staff@agency.org'), [ctx.admin]);
 });

@@ -237,7 +237,10 @@ test("createDelegateAuth roles: 'standard' -- email granted before first login l
     assert.deepEqual(session.roles, [adminId], 'membership granted by email is live at first login');
 
     const members = await auth.members({ role: 'admin' });
-    assert.deepEqual(members, [{ person_id: carolId, emails: ['carol@example.com'] }]);
+    assert.deepEqual(
+      members.map(({ person_id, emails, login_hashes }) => ({ person_id, emails, logins: login_hashes.length })),
+      [{ person_id: carolId, emails: ['carol@example.com'], logins: 1 }]
+    );
 
     await auth.removePeople({ role: adminId, emails: ['carol@example.com'] });
     assert.deepEqual(await auth.rolesForPerson(carolId), []);
