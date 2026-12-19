@@ -19,6 +19,7 @@
   bypass. Direct SQL bypasses this module entirely; the engine9 server
   surface is in that category. See docs/segments.md.
 */
+import { selectInChunks } from '../lib/sql/shared.js';
 import { meetsRequiredAuth, ADMIN_SCOPE } from './policy.js';
 
 const OPERATIONS = new Set(['add', 'remove']);
@@ -172,12 +173,12 @@ export function canEditSegmentMembership({ policy, operation, caller = {}, targe
 export async function loadMembershipPolicies(worker, segmentIds, registry = {}) {
   const ids = [...new Set((Array.isArray(segmentIds) ? segmentIds : []).map((id) => (id == null ? '' : String(id).trim())).filter(Boolean))];
   if (!ids.length) return {};
-  const { data } = await worker.query({
-    sql: `select id, name, join_min_level, leave_min_level, manager_role_id from segment where id in (${ids.map(() => '?').join(',')})`,
-    values: ids
+  const rows = await selectInChunks(worker, {
+    items: ids,
+    sql: (marks) => `select id, name, join_min_level, leave_min_level, manager_role_id from segment where id in (${marks})`
   });
   const out = {};
-  for (const row of data || []) {
+  for (const row of rows) {
     const role = registry?.[row.id];
     const policy = membershipPolicyFromRow({
       ...row,

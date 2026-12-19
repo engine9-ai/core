@@ -7,6 +7,34 @@ Upgrading a database (`e9core upgrade`) is in [docs/upgrading.md](docs/upgrading
 Only releases from the last week are listed here with site steps. Older
 releases have a guide in `docs/upgrade-<version>.md`.
 
+## 1.23.5: people batches over 50 on Cloudflare D1
+
+- `POST /people` and `processPeople` failed on D1 when a batch had more than
+  50 new identifiers (`too many SQL variables`). D1 allows 100 bound
+  parameters and 100 KB of SQL in one statement. Core now splits lookups,
+  identifier inserts, and upserts to fit, so a batch of 500 (the default
+  `maxBatchSize`) works. The parts of a split write go to D1 as one batch:
+  all of them apply or none do. MySQL and Node SQLite run the same statements
+  as before.
+- Still limited on D1: a person row with `date_created`, and each source code
+  the site has not seen, takes about 3 queries of its own, and D1 allows 1,000
+  queries per request (50 on the Workers Free plan). Send those in batches of
+  100 or fewer. On the Free plan, a batch with names, phones, and addresses
+  can pass 50 queries at any size.
+- The statement limits are also fixed in `erasePeople`, `insertArray`, and
+  segment policy lookups. The `PERSON_IDS` Durable Object reads at most 128 keys at a time.
+- When identifiers cannot be saved, the new people left with none are
+  deleted, on every database. Before, each failed try left blank `person`
+  rows. People who did get an identifier stay, and a retry finds them.
+- On SQLite and D1, a `varchar(36)` column is no longer read as a uuid. Status
+  reported a schema difference on `person_transaction_stats_run.id`.
+- `CORE_VERSION` matches the package again. 1.23.2 to 1.23.4 recorded
+  themselves as 1.23.1 in install records and status.
+
+| If | Then |
+| --- | --- |
+| The site runs on D1 and a people batch failed with `too many SQL variables` | Update core, deploy, and send the batch again. Blank `person` rows from the failed tries stay; nothing refers to them. |
+
 ## 1.23.2: Delegate names the page a sign-in returns to
 
 - `GET /auth/start` sends Delegate `page`, the address of the page on this
