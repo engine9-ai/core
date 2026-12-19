@@ -371,31 +371,44 @@ export interface DelegateAuth {
     expiresIn?: number | null;
   }): string;
   /**
-   * Start a sign-in bound to this browser: redirect to `url` and send
-   * `cookie` as Set-Cookie. Takes the identityUrl options.
+   * Start a sign-in bound to this browser: redirect to `url` and send each
+   * of `cookies` as Set-Cookie. Takes the identityUrl options.
    */
   beginLogin(options: Parameters<DelegateAuth["identityUrl"]>[0] & {
+    /** The request's Cookie header: limits how many sign-ins pile up in this browser. */
+    cookie?: string | null;
+    /** Start of the cookie's name; each sign-in's cookie is `<cookieName>_<state>`. Default `e9_login`. */
     cookieName?: string;
     /** Default: returnTo is https. */
     secure?: boolean;
     /** JSON kept in the signed cookie and returned by `finishLogin` as `data`. */
     data?: unknown;
-  }): { url: string; state: string; nonce: string; cookie: string };
+  }): {
+    url: string;
+    state: string;
+    nonce: string;
+    /** This sign-in's Set-Cookie header. */
+    cookie: string;
+    /** Every Set-Cookie header to send: `cookie`, then one for each old sign-in dropped. */
+    cookies: string[];
+  };
   /**
    * The same request with no Delegate URL, for a popup sign-in: page
    * JavaScript puts `state` and `nonce` on its own request
    * (`POST /auth/begin`), and `finishLogin` checks them.
    */
-  beginLoginRequest(options?: { cookieName?: string; secure?: boolean; data?: unknown }): {
+  beginLoginRequest(options?: { cookie?: string | null; cookieName?: string; secure?: boolean; data?: unknown }): {
     state: string;
     nonce: string;
     cookie: string;
+    cookies: string[];
   };
   /**
    * Finish a beginLogin() sign-in from the return's `delegate_token` and
    * `state` and the request's Cookie header. Throws `state_mismatch` for a
    * return this browser did not start (sign in again; not an error). Send
-   * `clearCookie` as Set-Cookie either way (it is also on the thrown error).
+   * `clearCookie` as Set-Cookie either way (it is also on the thrown error);
+   * it ends this sign-in only.
    */
   finishLogin(
     identityToken: string,
@@ -419,14 +432,15 @@ export interface DelegateAuth {
   }>;
   /**
    * The sign-in this browser started, read from its cookie and the return's
-   * `state`: `{ data }`, or null. Reads only. For a return that carries
-   * `error=` instead of a token.
+   * `state`: `{ data, clearCookie }`, or null. Reads only. For a return that
+   * carries `error=` instead of a token; send `clearCookie` to end it.
    */
   readLoginRequest(options: {
     cookie: string | null | undefined;
     state: string | null | undefined;
     cookieName?: string;
-  }): { data?: unknown } | null;
+    secure?: boolean;
+  }): { data?: unknown; clearCookie: string } | null;
   /**
    * A sign-in link for an address with an active login, for an admin to
    * email (no Delegate). Works once, for `ttlSeconds` (default 24 hours, at

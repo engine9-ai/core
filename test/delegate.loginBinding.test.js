@@ -63,13 +63,15 @@ test('beginLogin / finishLogin bind the return to the browser that started it', 
   assert.equal(url.searchParams.get('state'), started.state);
   assert.equal(url.searchParams.get('nonce'), started.nonce);
   assert.equal(url.searchParams.get('expires_in'), String(LOGIN_TOKEN_TTL_SECONDS));
-  assert.match(started.cookie, /^e9_login=.+; Max-Age=600; Path=\/; SameSite=lax; HttpOnly; Secure$/);
+  assert.ok(started.cookie.startsWith(`e9_login_${started.state}=`));
+  assert.deepEqual(started.cookies, [started.cookie]);
+  assert.match(started.cookie, /=.+; Max-Age=600; Path=\/; SameSite=lax; HttpOnly; Secure$/);
   const cookie = cookieFromSetCookie(started.cookie);
 
   const token = await sign({ nonce: started.nonce });
   const done = await auth.finishLogin(token, { state: started.state, cookie });
   assert.equal(done.session.personId, 7);
-  assert.match(done.clearCookie, /^e9_login=; Max-Age=0/);
+  assert.ok(done.clearCookie.startsWith(`e9_login_${started.state}=; Max-Age=0`));
 
   // Another browser opening the same return link has no cookie.
   await assert.rejects(auth.finishLogin(token, { state: started.state, cookie: '' }), (err) => {
@@ -92,7 +94,7 @@ test('beginLogin / finishLogin bind the return to the browser that started it', 
     (err) => err.reason === 'state_mismatch'
   );
   // The session secret signs the login cookie, but it is not a session.
-  assert.equal(auth.verify(readCookie(cookie, 'e9_login')), null);
+  assert.equal(auth.verify(readCookie(cookie, `e9_login_${started.state}`)), null);
 });
 
 test('login({ nonce }) and identityUrl expires_in', async () => {

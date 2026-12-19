@@ -1113,7 +1113,7 @@ export function createApi({
     );
   }
 
-  async function getAuthStart({ query, apiBase }) {
+  async function getAuthStart({ query, headers, apiBase }) {
     if (!delegateAuth) return notConfigured();
     if (!apiBase) return json(500, { error: 'cannot tell this site\'s address; pass apiBase to handle()' });
     // No @engine9/schemas/login: say so before sending anyone to Delegate.
@@ -1124,8 +1124,9 @@ export function createApi({
     const next = safeReturnPath(query.returnTo ?? query.return_to, { origin });
     const reason = query.reason === 'access_denied' ? 'access_denied' : undefined;
     const callback = `${apiBase}/auth/callback`;
-    const { url, cookie } = delegateAuth.beginLogin({
+    const { url, cookies } = delegateAuth.beginLogin({
       returnTo: callback,
+      cookie: getHeader(headers, 'Cookie'),
       data: { next },
       secure: callback.startsWith('https:'),
       minLevel: signInMinLevel(signIn),
@@ -1147,7 +1148,7 @@ export function createApi({
       prompt: query.prompt === 'select' || reason ? 'select' : undefined,
       reason
     });
-    return redirect(url, [cookie]);
+    return redirect(url, cookies);
   }
 
   async function getAuthCallback({ query, headers, apiBase }) {
@@ -1156,21 +1157,19 @@ export function createApi({
     const origin = new URL(apiBase).origin;
     const secure = apiBase.startsWith('https:');
     const cookie = getHeader(headers, 'Cookie');
-    const clearLogin = `e9_login=; Max-Age=0; Path=/; SameSite=Lax; HttpOnly${secure ? '; Secure' : ''}`;
-    const nextFor = () => {
-      const pending = delegateAuth.readLoginRequest({ cookie, state: query.state });
-      return safeReturnPath(pending?.data?.next, { origin });
-    };
+    // The sign-in this return belongs to. One that matches none clears no cookie.
+    const known = delegateAuth.readLoginRequest({ cookie, state: query.state, secure });
+    const knownNext = safeReturnPath(known?.data?.next, { origin });
+    const clearLogin = known?.clearCookie ? [known.clearCookie] : [];
 
     // Delegate answered with an error (declined, no level, bad request).
     if (query.error) {
-      const known = delegateAuth.readLoginRequest({ cookie, state: query.state });
-      const next = known ? nextFor() : '/';
-      return redirect(known ? withQueryParam(next, 'login_error', String(query.error).slice(0, 64)) : next, [
+      return redirect(
+        known ? withQueryParam(knownNext, 'login_error', String(query.error).slice(0, 64)) : '/',
         clearLogin
-      ]);
+      );
     }
-    if (!query.delegate_token) return redirect('/', [clearLogin]);
+    if (!query.delegate_token) return redirect('/', clearLogin);
 
     let result;
     try {
@@ -1184,25 +1183,21 @@ export function createApi({
     } catch (e) {
       debug('getAuthCallback error:', e);
       // A return this browser did not start: sign in again is the answer, not an error.
-      if (e.reason === 'state_mismatch') return redirect('/', [e.clearCookie || clearLogin]);
+      if (e.reason === 'state_mismatch') return redirect('/', clearLogin);
       if (STOP_REASONS.has(e.reason)) {
         // The Login button's dialog, for a browser without JavaScript.
-        const next = nextFor();
-        const differentUrl = changeSignInUrl(next, { startPath: `${new URL(apiBase).pathname}/auth/start`, reason: 'access_denied' });
+        const differentUrl = changeSignInUrl(knownNext, { startPath: `${new URL(apiBase).pathname}/auth/start`, reason: 'access_denied' });
         return {
           status: 403,
           body: loginStopPage({ reason: e.reason, differentUrl }),
           contentType: 'text/html; charset=utf-8',
           headers: { 'cache-control': 'no-store' },
-          cookies: [e.clearCookie || clearLogin]
+          cookies: clearLogin
         };
       }
-      return redirect(withQueryParam(nextFor(), 'login_error', String(e.reason || 'login_failed')), [
-        e.clearCookie || clearLogin
-      ]);
+      return redirect(withQueryParam(knownNext, 'login_error', String(e.reason || 'login_failed')), clearLogin);
     }
-    const next = safeReturnPath(result.data?.next, { origin });
-    return redirect(next, [
+    return redirect(knownNext, [
       sessionCookie(result.token, { cookieName: sessionCookieName, maxAge: sessionMaxAge, secure }),
       result.clearCookie
     ]);
@@ -1278,11 +1273,14 @@ export function createApi({
      the HttpOnly cookie, so XSS cannot take the session away with it.
   --------------------------------------------------------------------- */
 
-  function postAuthBegin({ apiBase }) {
+  function postAuthBegin({ headers, apiBase }) {
     if (!delegateAuth) return notConfigured();
     if (!apiBase) return json(500, { error: 'cannot tell this site\'s address; pass apiBase to handle()' });
-    const { state, nonce, cookie } = delegateAuth.beginLoginRequest({ secure: apiBase.startsWith('https:') });
-    return json(200, { state, nonce }, { headers: { 'cache-control': 'no-store' }, cookies: [cookie] });
+    const { state, nonce, cookies } = delegateAuth.beginLoginRequest({
+      cookie: getHeader(headers, 'Cookie'),
+      secure: apiBase.startsWith('https:')
+    });
+    return json(200, { state, nonce }, { headers: { 'cache-control': 'no-store' }, cookies });
   }
 
   /** True when the request comes from a page on this site (the Origin's host is the API's). */
@@ -1299,7 +1297,10 @@ export function createApi({
   async function postAuthLoginCookie({ token, body, headers, apiBase }) {
     if (!apiBase) return json(500, { error: 'cannot tell this site\'s address; pass apiBase to handle()' });
     const secure = apiBase.startsWith('https:');
-    const clearLogin = `e9_login=; Max-Age=0; Path=/; SameSite=Lax; HttpOnly${secure ? '; Secure' : ''}`;
+    const cookie = getHeader(headers, 'Cookie');
+    // Only the sign-in this request names; another tab's goes on.
+    const known = delegateAuth.readLoginRequest({ cookie, state: body?.state, secure });
+    const clearLogin = known?.clearCookie ? [known.clearCookie] : [];
     if (!sameSiteOrigin(headers, apiBase)) {
       return json(
         403,
@@ -1307,13 +1308,13 @@ export function createApi({
           error: 'A cookie sign-in must come from this site\'s own pages (the Origin header is missing or another site\'s).',
           reason: 'origin_mismatch'
         },
-        { cookies: [clearLogin] }
+        { cookies: clearLogin }
       );
     }
     try {
       const result = await delegateAuth.finishLogin(token, {
         state: body?.state,
-        cookie: getHeader(headers, 'Cookie'),
+        cookie,
         secure,
         returnTo: body?.return_to || body?.returnTo,
         domain: body?.domain,
@@ -1337,7 +1338,7 @@ export function createApi({
         return json(
           403,
           { error: e.userMessage, reason: e.reason },
-          { headers: { 'cache-control': 'no-store' }, cookies: [e.clearCookie || clearLogin] }
+          { headers: { 'cache-control': 'no-store' }, cookies: clearLogin }
         );
       }
       const status = e.reason === 'invalid_domain' ? 400 : e.kind === 'configuration' ? 503 : 401;
@@ -1345,7 +1346,7 @@ export function createApi({
         e.reason === 'state_mismatch'
           ? 'This sign-in was not started in this browser, or it was already used. Start it with POST /auth/begin (@engine9/id does this with session: \'cookie\'), then sign in again.'
           : e.userMessage || String(e.message || e);
-      return json(status, { error, reason: e.reason }, { cookies: [e.clearCookie || clearLogin] });
+      return json(status, { error, reason: e.reason }, { cookies: clearLogin });
     }
   }
 
@@ -1908,7 +1909,7 @@ export function createApi({
 
     let result;
     if (method === 'POST' && parts[0] === 'auth' && parts[1] === 'begin') {
-      result = postAuthBegin({ apiBase: req.apiBase });
+      result = postAuthBegin({ headers: req.headers, apiBase: req.apiBase });
     } else if (method === 'POST' && parts[0] === 'auth' && parts[1] === 'login') {
       result = await postAuthLogin({ body: req.body, apiKey, headers: req.headers, apiBase: req.apiBase });
     } else if (method === 'POST' && parts[0] === 'auth' && parts[1] === 'add-address') {

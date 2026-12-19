@@ -112,7 +112,7 @@ test('GET /auth/start redirects to Delegate without an API key', async () => {
   assert.equal(q.get('page'), `${SITE}/members`, 'Delegate names the page the person returns to');
   assert.ok(q.get('state') && q.get('nonce'));
   const [login] = res.headers.getSetCookie();
-  assert.match(login, /^e9_login=.+HttpOnly; Secure$/);
+  assert.match(login, /^e9_login_[\w-]{22}=.+HttpOnly; Secure$/);
 });
 
 test('start always asks Delegate for Level 2 or more: people who do not sign in never go there', async () => {
@@ -199,7 +199,7 @@ test('callback sets the Core Session cookie once and returns to returnTo', async
   assert.match(session, /HttpOnly/);
   assert.match(session, /Secure/);
   assert.match(session, /SameSite=lax/i);
-  assert.ok(cookies.some((c) => /^e9_login=; Max-Age=0/.test(c)));
+  assert.ok(cookies.some((c) => /^e9_login_[\w-]{22}=; Max-Age=0/.test(c)));
   const verified = await delegateAuth.verifySession(sessionTokenFromCookie(session));
   assert.equal(verified.personId, 7);
 });
@@ -424,7 +424,7 @@ test('cookie sign-in: begin, then login sets e9_session and keeps the token out 
   assert.equal(begin.status, 200);
   assert.equal(begin.headers.get('cache-control'), 'no-store');
   assert.ok(begun.state && begun.nonce);
-  assert.match(begin.headers.getSetCookie()[0], /^e9_login=.+HttpOnly; Secure$/);
+  assert.match(begin.headers.getSetCookie()[0], /^e9_login_[\w-]{22}=.+HttpOnly; Secure$/);
 
   assert.equal(login.status, 200, await login.clone().text());
   const body = await login.json();
@@ -432,7 +432,7 @@ test('cookie sign-in: begin, then login sets e9_session and keeps the token out 
   assert.equal(body.token, undefined);
   const set = login.headers.getSetCookie();
   assert.ok(set.some((c) => /^e9_session=[^;]+; .*HttpOnly; Secure$/.test(c)));
-  assert.ok(set.some((c) => /^e9_login=; Max-Age=0/.test(c)));
+  assert.ok(set.some((c) => /^e9_login_[\w-]{22}=; Max-Age=0/.test(c)));
 
   // The same session the gate and every API route read.
   const cookie = jar(login);
@@ -449,7 +449,7 @@ test('cookie sign-in refuses a token for another request, a wrong state, no begi
   const otherNonce = await cookieLogin(ctx, { nonce: 'someone-elses-nonce' });
   assert.equal(otherNonce.login.status, 401);
   assert.equal((await otherNonce.login.json()).reason, 'state_mismatch');
-  assert.ok(otherNonce.login.headers.getSetCookie().some((c) => /^e9_login=; Max-Age=0/.test(c)));
+  assert.ok(otherNonce.login.headers.getSetCookie().some((c) => /^e9_login_[\w-]{22}=; Max-Age=0/.test(c)));
   assert.ok(!otherNonce.login.headers.getSetCookie().some((c) => /^e9_session=[^;]/.test(c)));
 
   const wrongState = await cookieLogin(ctx, { state: 'not-this-one' });

@@ -7,6 +7,30 @@ Upgrading a database (`e9core upgrade`) is in [docs/upgrading.md](docs/upgrading
 Only releases from the last week are listed here with site steps. Older
 releases have a guide in `docs/upgrade-<version>.md`.
 
+## 1.23.6: several sign-ins at once in one browser
+
+- Starting a second sign-in before finishing the first (two tabs, or a second
+  click) made both fail. All sign-ins in progress shared one cookie,
+  `e9_login`. Each now has its own, `e9_login_<state>`, and finishing,
+  failing, or replaying one leaves the others alone. This covers
+  `/auth/start`, `/auth/begin`, and `/auth/add-address`.
+- A browser keeps the newest 5 sign-ins in progress (fewer when their return
+  paths are very long: 4 KB of cookies in all), each for 10 minutes as before.
+  Starting another drops the oldest.
+- A sign-in started before the deploy still finishes: `e9_login` is read too.
+- `beginLogin` and `beginLoginRequest` take an optional `cookie` (the
+  request's Cookie header, for that limit) and also return `cookies`, every
+  Set-Cookie header to send. `readLoginRequest` also returns `clearCookie`.
+- `cookieName` is now the start of the cookie's name; `_<state>` follows it.
+
+A site that signs in with the Login button or `/api/auth/start` changes
+nothing.
+
+| If your own code | Then |
+| --- | --- |
+| Calls `beginLogin` or `beginLoginRequest` and sends `cookie` | It keeps working. To limit how many sign-ins pile up, pass `cookie: request.headers.get('cookie')` and send each of `cookies` as its own Set-Cookie header. |
+| Reads, forwards, or clears the `e9_login` cookie (or your `cookieName`) by its exact name | Pass the whole Cookie header to `finishLogin`, and send the `clearCookie` that `finishLogin`, its error, or `readLoginRequest` gives you. |
+
 ## 1.23.5: people batches over 50 on Cloudflare D1
 
 - `POST /people` and `processPeople` failed on D1 when a batch had more than

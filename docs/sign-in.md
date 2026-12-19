@@ -179,8 +179,9 @@ Both are in `demo-festival`'s
 <a href="/api/auth/start?returnTo=/members">Log in</a>
 ```
 
-`/api/auth/start` sends the browser to Delegate with a signed `e9_login`
-cookie (state and nonce). `/api/auth/callback` checks both, sets
+`/api/auth/start` sends the browser to Delegate with a signed
+`e9_login_<state>` cookie (state and nonce). Each sign-in has its own, so two
+tabs can sign in at once. `/api/auth/callback` checks both, sets
 `e9_session`, and returns to `returnTo`. A failure comes back to `returnTo`
 with `?login_error=<reason>`. Build the link with `signInUrl(path)` from
 `@engine9/core/auth/signIn`.
@@ -334,13 +335,13 @@ Setting a cookie from a `fetch()` needs more care than setting one from a
 redirect. With `core.session: 'cookie'`:
 
 1. Before Delegate opens, `@engine9/id` calls `POST /api/auth/begin`. Core
-   returns a fresh `state` and `nonce` and keeps them in the signed `e9_login`
-   cookie. The popup opens empty inside the click and goes to Delegate once
+   returns a fresh `state` and `nonce` and keeps them in the signed
+   `e9_login_<state>` cookie, one for each sign-in in progress. The popup opens empty inside the click and goes to Delegate once
    core answers, so popup blockers allow it.
 2. Delegate signs an Identity Token carrying that nonce.
 3. `id.core.login()` posts `{ delegate_token, state, cookie: true }` to
    `/api/auth/login`. Core refuses it unless:
-   - `state` and the token's nonce match the `e9_login` cookie. A token from
+   - `state` and the token's nonce match that sign-in's cookie. A token from
      anywhere else (another browser, a log, an older attempt) cannot be
      exchanged for a session;
    - the request's `Origin` is this site's own. Another site cannot sign a

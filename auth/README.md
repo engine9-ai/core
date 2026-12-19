@@ -406,8 +406,10 @@ link and no JavaScript:
 <a href="/api/auth/start?returnTo=/members">Log in with Google</a>
 ```
 
-- `GET /auth/start` sends the browser to Delegate with a signed `e9_login`
-  cookie. Delegate opens a single provider by itself. `returnTo` must be a
+- `GET /auth/start` sends the browser to Delegate with a signed
+  `e9_login_<state>` cookie. Each sign-in has its own, so several tabs can
+  sign in at once; a browser keeps the newest 5 (fewer with very long return
+  paths), for 10 minutes. Delegate opens a single provider by itself. `returnTo` must be a
   path on this site; anything else becomes `/`. `login_hint=<email>`,
   `prompt=select` (let the visitor choose another account), and
   `reason=access_denied` (from an access-denied page; implies
@@ -420,8 +422,8 @@ link and no JavaScript:
   `e9_session`), `sessionTtlSeconds`. On the Cloudflare example Worker,
   `E9_SIGN_IN` holds that object as JSON.
 - `GET /auth/callback` runs `finishLogin`, sets the Core Session as an
-  `HttpOnly`, `SameSite=Lax` cookie (`Secure` on https), clears `e9_login`, and
-  redirects to `returnTo`. A declined or failed sign-in redirects there with
+  `HttpOnly`, `SameSite=Lax` cookie (`Secure` on https), clears that
+  sign-in's cookie, and redirects to `returnTo`. A declined or failed sign-in redirects there with
   `?login_error=<reason>`. A return this browser did not start redirects to
   `/` and sets nothing: show Log in, not an error.
 - Neither route takes an API key (a link cannot send one). The session cookie
@@ -436,12 +438,12 @@ cookie as the redirect above, so the gate does not care which one the person
 used.
 
 - `POST /auth/begin` (public key) returns `{ state, nonce }` and sets the
-  signed `e9_login` cookie (`auth.beginLoginRequest()`). The page asks
+  signed `e9_login_<state>` cookie (`auth.beginLoginRequest()`). The page asks
   Delegate with that state and nonce.
 - `POST /auth/login` with `{ delegate_token, state, cookie: true }` runs
-  `finishLogin`: `state` and the token's nonce must match `e9_login`, and the
+  `finishLogin`: `state` and the token's nonce must match its cookie, and the
   `Origin` must be this site's (else `403 origin_mismatch`). It sets
-  `e9_session`, clears `e9_login`, and answers `{ session }` with no token.
+  `e9_session`, clears that sign-in's cookie, and answers `{ session }` with no token.
   A token for another request is `401 state_mismatch`.
 - `POST /auth/role` from a cookie session (changing your own role) re-signs
   the cookie and leaves the token out of the body.
@@ -484,11 +486,14 @@ sign the victim in as the attacker.
 
 ```js
 // GET /login
-const { url, cookie } = delegateAuth.beginLogin({
+const { url, cookies } = delegateAuth.beginLogin({
   returnTo: "https://www.example.com/auth/callback",
   data: { next: "/members" }, // rides in the signed cookie, comes back from finishLogin
+  cookie: request.headers.get("cookie"), // limits how many sign-ins pile up
 });
-return redirect(url, { "Set-Cookie": cookie });
+const headers = new Headers({ Location: url });
+for (const c of cookies) headers.append("Set-Cookie", c); // one header each
+return new Response(null, { status: 302, headers });
 
 // GET /auth/callback?delegate_token=…&state=…
 const { token, clearCookie, data } = await delegateAuth.finishLogin(query.delegate_token, {
@@ -496,6 +501,7 @@ const { token, clearCookie, data } = await delegateAuth.finishLogin(query.delega
   cookie: request.headers.get("cookie"),
 });
 // an `error=` return carries no token: delegateAuth.readLoginRequest({ cookie, state })
+// gives { data, clearCookie }, or null when this browser did not start it
 ```
 
 `beginLogin` makes a random `state` and `nonce`, signs them into a short-lived
@@ -503,7 +509,9 @@ const { token, clearCookie, data } = await delegateAuth.finishLogin(query.delega
 URL. `finishLogin` requires that cookie, the same `state`, and a token whose
 `nonce` matches, then calls `login`. A mismatch throws `state_mismatch`
 ("Please sign in again"): start sign-in again, do not show an error. Send
-`clearCookie` either way. The authorize URL asks for `expires_in=300`, so a
+`clearCookie` either way; it ends that sign-in only. `cookieName` (default
+`e9_login`) is the start of the cookie's name, which ends in `_<state>`: pass
+the same one to each call, and the whole Cookie header. The authorize URL asks for `expires_in=300`, so a
 token in a query string is short-lived even if it leaks to logs or history.
 
 `@engine9/id` already checks `state` and `nonce` in the browser.

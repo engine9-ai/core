@@ -816,8 +816,8 @@ export function sessionNeedsRole(session) {
       sessionRevocations: null     // KV-like { get, put } for logout()
     });
 
-    auth.beginLogin({ returnTo, ... })      // { url, cookie, state, nonce }
-    auth.beginLoginRequest({ secure? })     // { cookie, state, nonce }: the same, no URL (popup)
+    auth.beginLogin({ returnTo, cookie?, ... })   // { url, cookies, cookie, state, nonce }
+    auth.beginLoginRequest({ cookie?, secure? })  // { cookies, cookie, state, nonce }: the same, no URL (popup)
     await auth.finishLogin(token, { state, cookie })  // checks state + nonce
     auth.identityUrl({ returnTo, prompt?, reason?, minLevel?, maxAge?, loginLevel?, loginProviders?, brand?, loginHint? })
     await auth.login(token, { nonce? })     // Identity Token JWT
@@ -1136,9 +1136,60 @@ export function createDelegateAuth({
   }
 
   const LOGIN_REQUEST_TTL_SECONDS = 600;
+  // Sign-ins one browser can have in progress. The size limit keeps the Cookie
+  // header far below what servers accept (16 KB in Node) with long return paths.
+  const MAX_LOGIN_REQUESTS = 5;
+  const MAX_LOGIN_REQUESTS_LENGTH = 4096;
+  // What randomToken() makes. `state` comes back in a URL and names a cookie,
+  // so nothing else may reach a Set-Cookie header.
+  const LOGIN_STATE = /^[A-Za-z0-9_-]{22}$/;
 
   function clearCookieHeader(cookieName, secure) {
     return `${cookieName}=; Max-Age=0; Path=/; SameSite=Lax; HttpOnly${secure ? '; Secure' : ''}`;
+  }
+
+  function openLoginRequest(raw) {
+    return raw ? verifySessionToken(raw, { secret: sessionSecret, typ: LOGIN_REQUEST_TOKEN_TYPE }) : null;
+  }
+
+  /*
+    The sign-in in progress that `state` names, and the Set-Cookie header that
+    ends it. Each sign-in has its own cookie, `<cookieName>_<state>`, so
+    several tabs can sign in at once. A cookie named `cookieName` alone is one
+    an earlier release issued. With no match, `pending` is null and
+    `clearCookie` touches no other sign-in's cookie.
+  */
+  function findLoginRequest({ cookie, state, cookieName, secure }) {
+    const ownName = `${cookieName}_${LOGIN_STATE.test(state) ? state : ''}`;
+    for (const name of [ownName, cookieName]) {
+      const pending = openLoginRequest(readCookie(cookie, name));
+      if (pending && state && pending.state === state) {
+        return { pending, clearCookie: clearCookieHeader(name, Boolean(secure)) };
+      }
+    }
+    return { pending: null, clearCookie: clearCookieHeader(ownName, Boolean(secure)) };
+  }
+
+  /* Set-Cookie headers that end the oldest sign-ins in progress, so a new cookie of `length` fits the limits. */
+  function trimLoginRequests({ cookie, cookieName, secure, length }) {
+    const requests = [];
+    for (const part of String(cookie || '').split(';')) {
+      const text = part.trim();
+      const name = text.slice(0, Math.max(text.indexOf('='), 0));
+      if (!name.startsWith(`${cookieName}_`) || !LOGIN_STATE.test(name.slice(cookieName.length + 1))) continue;
+      requests.push({ name, length: text.length, iat: openLoginRequest(text.slice(name.length + 1))?.iat ?? 0 });
+    }
+    // Newest first. Browsers send older cookies first, which settles a tie.
+    requests.reverse().sort((a, b) => b.iat - a.iat);
+    let total = length;
+    let full = false;
+    return requests
+      .filter((request, i) => {
+        total += request.length;
+        full ||= !request.iat || i + 1 >= MAX_LOGIN_REQUESTS || total > MAX_LOGIN_REQUESTS_LENGTH;
+        return full;
+      })
+      .map(({ name }) => clearCookieHeader(name, secure));
   }
 
   /*
@@ -1151,8 +1202,12 @@ export function createDelegateAuth({
     beginLogin adds the URL for a redirect. `POST /auth/begin` returns
     `state` and `nonce` to page JavaScript (`@engine9/id`), which puts them
     on its popup request; `POST /auth/login` with `cookie: true` finishes it.
+
+    Pass the request's Cookie header as `cookie` to limit how many sign-ins
+    pile up, and send every header in `cookies`: the new sign-in's (also
+    `cookie`), then one for each old sign-in that is dropped.
   */
-  function beginLoginRequest({ cookieName = 'e9_login', secure = false, data } = {}) {
+  function beginLoginRequest({ cookie: cookieHeader, cookieName = 'e9_login', secure = false, data } = {}) {
     const state = randomToken();
     const nonce = randomToken();
     // `data` (JSON) rides in the signed cookie and comes back from finishLogin, so a
@@ -1161,24 +1216,29 @@ export function createDelegateAuth({
       { state, nonce, ...(data === undefined ? {} : { data }) },
       { secret: sessionSecret, ttlSeconds: LOGIN_REQUEST_TTL_SECONDS, typ: LOGIN_REQUEST_TOKEN_TYPE }
     );
-    return {
-      state,
-      nonce,
-      cookie: createSessionCookieHeaders(value, {
-        cookieName,
-        maxAge: LOGIN_REQUEST_TTL_SECONDS,
-        secure: Boolean(secure)
-      })
-    };
+    const name = `${cookieName}_${state}`;
+    const isSecure = Boolean(secure);
+    const cookie = createSessionCookieHeaders(value, {
+      cookieName: name,
+      maxAge: LOGIN_REQUEST_TTL_SECONDS,
+      secure: isSecure
+    });
+    const dropped = trimLoginRequests({
+      cookie: cookieHeader,
+      cookieName,
+      secure: isSecure,
+      length: name.length + 1 + value.length
+    });
+    return { state, nonce, cookie, cookies: [cookie, ...dropped] };
   }
 
   /*
     Start a redirect sign-in bound to this browser. Send the browser to `url`
-    with `cookie` as its Set-Cookie header.
+    with `cookies` as its Set-Cookie headers.
   */
-  function beginLogin({ returnTo, cookieName = 'e9_login', secure, data, ...urlOptions } = {}) {
+  function beginLogin({ returnTo, cookie, cookieName = 'e9_login', secure, data, ...urlOptions } = {}) {
     const isSecure = secure ?? String(returnTo || '').startsWith('https:');
-    const request = beginLoginRequest({ cookieName, secure: isSecure, data });
+    const request = beginLoginRequest({ cookie, cookieName, secure: isSecure, data });
     return {
       url: identityUrl({ ...urlOptions, returnTo, state: request.state, nonce: request.nonce }),
       ...request
@@ -1187,17 +1247,14 @@ export function createDelegateAuth({
 
   /*
     The sign-in this browser started, from its cookie and the return's `state`:
-    `{ data }` (what beginLogin kept), or null when there is none or `state`
-    is not the one this browser started. Reads only; it does not finish anything.
+    `{ data, clearCookie }` (what beginLogin kept, and the Set-Cookie header
+    that ends this sign-in), or null when there is none or `state` is not one
+    this browser started. Reads only; it does not finish anything.
     Used for a return that carries `error=` instead of a token.
   */
-  function readLoginRequest({ cookie, state, cookieName = 'e9_login' } = {}) {
-    const raw = readCookie(cookie, cookieName);
-    const pending = raw
-      ? verifySessionToken(raw, { secret: sessionSecret, typ: LOGIN_REQUEST_TOKEN_TYPE })
-      : null;
-    if (!pending || !state || pending.state !== state) return null;
-    return { data: pending.data };
+  function readLoginRequest({ cookie, state, cookieName = 'e9_login', secure } = {}) {
+    const { pending, clearCookie } = findLoginRequest({ cookie, state, cookieName, secure });
+    return pending ? { data: pending.data, clearCookie } : null;
   }
 
   /*
@@ -1205,17 +1262,14 @@ export function createDelegateAuth({
     the request's Cookie header. A return this browser did not start (no
     cookie, other state, other nonce) throws `state_mismatch`: send the
     browser to sign in again, do not show an error. Always send
-    `clearCookie` (also on the thrown error) so the request is used once.
+    `clearCookie` (also on the thrown error) so the request is used once; it
+    never ends another sign-in this browser has in progress.
   */
   async function finishLogin(token, { state, cookie, cookieName = 'e9_login', secure, ...loginOptions } = {}) {
-    const raw = readCookie(cookie, cookieName);
-    const pending = raw
-      ? verifySessionToken(raw, { secret: sessionSecret, typ: LOGIN_REQUEST_TOKEN_TYPE })
-      : null;
-    const clearCookie = clearCookieHeader(cookieName, Boolean(secure));
-    if (!pending || !state || pending.state !== state) {
+    const { pending, clearCookie } = findLoginRequest({ cookie, state, cookieName, secure });
+    if (!pending) {
       const failure = createDelegateLoginFailure('state_mismatch', {
-        detail: pending ? 'state does not match this browser\'s sign-in' : 'no sign-in was started in this browser'
+        detail: 'this browser has no sign-in in progress with this state'
       });
       failure.clearCookie = clearCookie;
       throw failure;
@@ -1237,11 +1291,9 @@ export function createDelegateAuth({
     the session's person. Returns { ok, person_id } or { refused, error }.
   */
   async function finishAddAddress(token, { state, cookie, cookieName = 'e9_login', secure, session, returnTo, domain: domainOverride, fallbackDomain } = {}) {
-    const raw = readCookie(cookie, cookieName);
-    const pending = raw ? verifySessionToken(raw, { secret: sessionSecret, typ: LOGIN_REQUEST_TOKEN_TYPE }) : null;
-    const clearCookie = clearCookieHeader(cookieName, Boolean(secure));
-    if (!pending || !state || pending.state !== state) {
-      const failure = createDelegateLoginFailure('state_mismatch', { detail: 'no sign-in was started in this browser' });
+    const { pending, clearCookie } = findLoginRequest({ cookie, state, cookieName, secure });
+    if (!pending) {
+      const failure = createDelegateLoginFailure('state_mismatch', { detail: 'this browser has no sign-in in progress with this state' });
       failure.clearCookie = clearCookie;
       throw failure;
     }
