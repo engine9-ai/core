@@ -7,6 +7,22 @@ Upgrading a database (`e9core upgrade`) is in [docs/upgrading.md](docs/upgrading
 Only releases from the last week are listed here with site steps. Older
 releases have a guide in `docs/upgrade-<version>.md`.
 
+## 1.23.8: the `transaction` table on Cloudflare D1 and SQLite
+
+- Every write to `transaction` failed on D1 and SQLite with `near
+  "transaction": syntax error`: it is a reserved word there, and the insert
+  statement did not quote the table name. `insertArray`, `insertOne`,
+  `upsertArray`, and the people pipeline now quote it.
+- So do configured reads (`GET /read/<name>`), `sql.query` transform bindings,
+  `truncate`, `drop`, and `createView`.
+- Statements on MySQL have not changed.
+
+A site changes nothing, and its database needs no upgrade for this.
+
+| If your own code | Then |
+| --- | --- |
+| Names `transaction` in SQL text of its own on D1 or SQLite (a read's `where`, a binding's `join_eql`) | Quote it there: `"transaction".amount` |
+
 ## 1.23.7: a way out when an address belongs to another Delegate account
 
 - One person can have several Delegate accounts that share the same address.

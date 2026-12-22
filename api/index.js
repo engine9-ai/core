@@ -186,6 +186,7 @@ import { filterPublicRows, applyLinkToken, isSignInInput } from './publicRows.js
 import { parseLinkIssuers, verifyLinkToken } from '../auth/linkTokens.js';
 import { extractApiKey, hashApiKey, isEngine9ApiKeyToken, signingSecretProblem, signingSecretMessage } from '../auth/index.js';
 import { getPluginUUID } from '../lib/utilities.js';
+import { quoteTable } from '../lib/sql/shared.js';
 import { requireRole } from '../auth/gate.js';
 import { isPageRequest } from '../auth/signIn.js';
 import { loginButtonScript, loginButtonUnavailable } from '../auth/loginButton.js';
@@ -974,7 +975,7 @@ export function createApi({
     const limit = Math.min(parseInt(query.limit, 10) || 100, maxReadLimit);
     const offset = parseInt(query.offset, 10) || 0;
     const columns = (read.columns || ['*']).map((c) => (c === '*' ? '*' : worker.escapeColumn(c))).join(',');
-    let sql = `select ${columns} from ${worker.escapeTable(read.table)}`;
+    let sql = `select ${columns} from ${quoteTable(worker, worker.escapeTable(read.table))}`;
     const conditions = [];
     const values = [];
     if (read.where) conditions.push(read.where); // static, from trusted config
