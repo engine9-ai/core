@@ -143,9 +143,11 @@ export function delegateIdentityUrl(options: {
   /**
    * `access_denied`: the site signed this person in but will not let them
    * in. Delegate shows its share screen with a notice so they can pick
-   * another address or account. Send it with `prompt: 'select'`.
+   * another address or account. `different_account`: the address is known
+   * here under another Delegate account; Delegate goes straight to picking
+   * that account. Send either with `prompt: 'select'`.
    */
-  reason?: 'access_denied';
+  reason?: 'access_denied' | 'different_account';
   /** Identity Level to ask for: 2 or more (a lower value is raised to 2). */
   minLevel?: number;
   maxLevel?: number;
@@ -334,7 +336,7 @@ export interface DelegateAuth {
     returnTo: string;
     prompt?: string;
     /** `access_denied` on an access-denied page; send with `prompt: 'select'`. */
-    reason?: 'access_denied';
+    reason?: 'access_denied' | 'different_account';
     /** Identity Level to ask for: 2 or more (a lower value is raised to 2). */
     minLevel?: number;
     maxLevel?: number;

@@ -139,6 +139,12 @@ test('start: reason=access_denied means the share screen, with the reason; other
   ).searchParams;
   assert.equal(denied.get('prompt'), 'select');
   assert.equal(denied.get('reason'), 'access_denied');
+  const other = new URL(
+    (await get('/api/auth/start?returnTo=/admin&reason=different_account')).headers.get('location')
+  ).searchParams;
+  assert.equal(other.get('prompt'), 'select');
+  assert.equal(other.get('reason'), 'different_account');
+  assert.equal(other.get('login_level'), '2');
   const junk = new URL((await get('/api/auth/start?returnTo=/admin&reason=hello')).headers.get('location'))
     .searchParams;
   assert.equal(junk.get('prompt'), null);

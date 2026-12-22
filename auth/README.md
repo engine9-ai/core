@@ -229,7 +229,7 @@ and no full address.
 
 | Reason | The Login button says | Ways forward |
 | --- | --- | --- |
-| `login_reassigned` | This address signs in here through a different Delegate account. Ask the site's administrator | An admin retires the old login, or links the new account |
+| `login_reassigned` | This address was used here before with a different Delegate account. If it is yours too, **Use a different account**; if not, ask the site's administrator | The person signs in with the other account, and can then add this one (**Add a sign-in address**). Otherwise an admin retires the old login, or links the new account |
 | `login_locked` | This sign-in is turned off. Ask the site's administrator | An admin unlocks it |
 | `sign_in_off` | This site does not have sign-in yet | The owner adds `@engine9/schemas/login` |
 
@@ -413,7 +413,8 @@ link and no JavaScript:
   path on this site; anything else becomes `/`. `login_hint=<email>`,
   `prompt=select` (let the visitor choose another account), and
   `reason=access_denied` (from an access-denied page; implies
-  `prompt=select`, and Delegate says why) are the only other query
+  `prompt=select`, and Delegate says why) or `reason=different_account` (from a
+  `login_reassigned` stop; Delegate goes straight to picking another account) are the only other query
   parameters. `signInUrl(path)` and `changeSignInUrl(path, { reason? })` in
   `@engine9/core/auth/signIn` build these links. Everything else is `config.signIn`: `minLevel`
   (default 2; a lower value is raised to 2), `maxLevel`, `maxAge` (seconds: the oldest Delegate

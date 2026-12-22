@@ -13,11 +13,12 @@ export const DEFAULT_START_PATH: string;
 export function signInUrl(returnTo: string, options?: { startPath?: string }): string;
 /**
  * `/api/auth/start?returnTo=<path>&prompt=select`: sign in with another
- * address or account. `reason: 'access_denied'` from an access-denied page.
+ * address or account. `reason: 'access_denied'` from an access-denied page;
+ * `'different_account'` goes straight to picking another Delegate account.
  */
 export function changeSignInUrl(
   returnTo: string,
-  options?: { startPath?: string; reason?: 'access_denied' }
+  options?: { startPath?: string; reason?: 'access_denied' | 'different_account' }
 ): string;
 /** A page load (link, form, address bar), not `fetch()` from page code. */
 export function isPageRequest(request: Request): boolean;

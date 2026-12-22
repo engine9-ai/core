@@ -7,6 +7,24 @@ Upgrading a database (`e9core upgrade`) is in [docs/upgrading.md](docs/upgrading
 Only releases from the last week are listed here with site steps. Older
 releases have a guide in `docs/upgrade-<version>.md`.
 
+## 1.23.7: a way out when an address belongs to another Delegate account
+
+- One person can have several Delegate accounts that share the same address.
+  Signing in with a second one still stops with `login_reassigned`, but the
+  message now says the other account may be theirs, and offers **Use a
+  different account**, which goes straight to Delegate's account picker.
+  Before, the only choice was another address in the same account, which
+  could not reach the right one.
+- `/auth/start`, `changeSignInUrl`, `identityUrl`, and `delegateIdentityUrl`
+  accept `reason=different_account` next to `access_denied`. A Delegate that
+  does not know it shows the share screen.
+- Who may sign in has not changed.
+
+| Your site | What to change |
+| --- | --- |
+| Uses the Login button | Update `@engine9/id` to 1.20.0 for the new button |
+| Matches the text of the `login_reassigned` message | Match the reason, `login_reassigned`, instead |
+
 ## 1.23.6: several sign-ins at once in one browser
 
 - Starting a second sign-in before finishing the first (two tabs, or a second

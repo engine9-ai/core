@@ -210,6 +210,31 @@ test('no-JavaScript fallback: /auth/callback shows a stop with its choice', asyn
   }
 });
 
+test('no-JavaScript fallback: an address known under another Delegate account offers that account first', async () => {
+  const t = await setup();
+  try {
+    assert.equal((await t.buttonSignIn({ sub: unid('pat'), email: 'pat@work.example' })).status, 200);
+    const start = await t.api.handleFetch(new Request(`${SITE}/api/auth/start?returnTo=/members`));
+    const { searchParams: q } = new URL(start.headers.get('location'));
+    const token = await t.sign({ sub: unid('pat-2'), email: 'pat@work.example', nonce: q.get('nonce') });
+    const callback = await t.api.handleFetch(
+      new Request(`${SITE}/api/auth/callback?${new URLSearchParams({ delegate_token: token, state: q.get('state') })}`, {
+        headers: { cookie: t.jar(start.headers.getSetCookie().map((c) => c.split(';')[0])) }
+      })
+    );
+    assert.equal(callback.status, 403);
+    const html = await callback.text();
+    assert.match(html, /used here before with a different Delegate account/);
+    const links = [...html.matchAll(/<a href="([^"]*)"[^>]*>([^<]*)</g)].map((m) => [m[2], m[1].replace(/&amp;/g, '&')]);
+    assert.deepEqual(links, [
+      ['Use a different account', '/api/auth/start?returnTo=%2Fmembers&prompt=select&reason=different_account'],
+      ['Sign in with a different address', '/api/auth/start?returnTo=%2Fmembers&prompt=select&reason=access_denied']
+    ]);
+  } finally {
+    await t.worker.destroy();
+  }
+});
+
 test('roles are read through the login on every request; locking a login ends them at once', async () => {
   const t = await setup();
   try {

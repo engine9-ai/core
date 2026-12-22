@@ -5,7 +5,7 @@
   No secrets and no database here: cookie names, same-origin return paths,
   and the Core Session cookie.
 */
-import { createSessionCookieHeaders, readCookie } from './delegate.js';
+import { createSessionCookieHeaders, readCookie, returnReason } from './delegate.js';
 import { LOGIN_MIN_LEVEL } from './logins.js';
 
 /**
@@ -82,12 +82,15 @@ export function signInUrl(returnTo, { startPath = DEFAULT_START_PATH } = {}) {
  * tells the person, in its own words, that this site did not let them in
  * with the address they shared. Leave it out on an ordinary "Change your
  * login email" link.
+ *
+ * `reason: 'different_account'` is core's own, for a sign-in that stops with
+ * login_reassigned: Delegate goes straight to picking another account.
  */
 export function changeSignInUrl(returnTo, { startPath = DEFAULT_START_PATH, reason } = {}) {
   return startLink(startPath, {
     returnTo: safeReturnPath(returnTo),
     prompt: 'select',
-    reason: reason === 'access_denied' ? reason : undefined
+    reason: returnReason(reason)
   });
 }
 
@@ -138,8 +141,8 @@ function escapeHtml(value) {
 /** The sign-in stops (auth/logins.js) and what the Login button says for each. */
 export const LOGIN_STOP_TEXT = {
   login_reassigned: {
-    title: 'Ask the site\'s administrator',
-    text: "This address signs in to an account here through a different Delegate account. Ask the site's administrator."
+    title: 'This address has another Delegate account here',
+    text: "This address was used here before with a different Delegate account. If that account is yours too, use it to sign in. If it is not, ask the site's administrator."
   },
   login_locked: {
     title: 'This sign-in is turned off',
@@ -157,11 +160,15 @@ export const LOGIN_STOP_TEXT = {
  * core's /api/auth/callback. Same words and choices as the button; a site
  * adds no page or link of its own for these.
  */
-export function loginStopPage({ reason, differentUrl }) {
+export function loginStopPage({ reason, differentUrl, accountUrl }) {
   const text = LOGIN_STOP_TEXT[reason] || LOGIN_STOP_TEXT.login_locked;
   const button = (href, label, primary) =>
     `<a href="${escapeHtml(href)}" style="display:inline-block;margin:.25rem .5rem .25rem 0;padding:.6rem 1rem;border-radius:.5rem;${primary ? 'background:#1a73e8;color:#fff' : 'border:1px solid #1a73e8;color:#1a73e8'};font-weight:600;text-decoration:none">${escapeHtml(label)}</a>`;
-  const body = `<p>${escapeHtml(text.text)}</p>${differentUrl ? `<p>${button(differentUrl, 'Use a different email or account', false)}</p>` : ''}`;
+  const buttons = [
+    accountUrl && button(accountUrl, 'Use a different account', true),
+    differentUrl && button(differentUrl, accountUrl ? 'Sign in with a different address' : 'Use a different email or account', false)
+  ].filter(Boolean);
+  const body = `<p>${escapeHtml(text.text)}</p>${buttons.length ? `<p>${buttons.join('')}</p>` : ''}`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${escapeHtml(text.title)}</title></head><body style="font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem"><h1>${escapeHtml(text.title)}</h1>${body}</body></html>`;
 }
 

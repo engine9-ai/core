@@ -253,7 +253,7 @@ shows each one in its dialog:
 
 | The person sees | Why | Choices in the dialog |
 | --- | --- | --- |
-| This address signs in here through a different Delegate account. Ask the site's administrator | The address now belongs to a different Delegate account | **Sign in with a different address**; an administrator fixes the rest |
+| This address was used here before with a different Delegate account | The person has more than one Delegate account that shares this address, or the address now belongs to someone else | **Use a different account** (straight to Delegate's account picker), or **Sign in with a different address**; an administrator fixes the rest |
 | This sign-in is turned off. Ask the site's administrator | An administrator locked it, or the person was offboarded | **Sign in with a different address** |
 | This site does not have sign-in yet | The database has no `@engine9/schemas/login` ([Add login](../README.md#add-login)) | None; for the site's owner |
 

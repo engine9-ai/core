@@ -15,6 +15,7 @@
     GET  /auth/start            -- no API key. Redirect to Delegate (sign in with Google, one
                                    link, no script). ?returnTo=/path on this site, optional
                                    login_hint=<email>, prompt=select, reason=access_denied
+                                   or different_account
                                    (implies prompt=select). Needs delegateAuth.
     GET  /auth/callback         -- no API key. Delegate's return: checks this browser started
                                    the sign-in, sets the Core Session cookie (e9_session),
@@ -135,7 +136,8 @@ import {
   isDelegateIdentityJwt,
   domainFromUrl,
   resolveRoleId,
-  createDelegateLoginFailure
+  createDelegateLoginFailure,
+  returnReason
 } from '../auth/delegate.js';
 import {
   loginTableReady,
@@ -1035,8 +1037,9 @@ export function createApi({
      returnTo. Neither route takes an API key: a browser following a link cannot
      send one. Everything that chooses what Delegate asks for is `config.signIn`,
      never the query string, except returnTo (a path on this site), login_hint,
-     prompt=select, and reason=access_denied (from an access-denied page; it
-     implies prompt=select). changeSignInUrl() in auth/signIn.js builds that link.
+     prompt=select, and reason=access_denied (from an access-denied page) or
+     different_account (from a login_reassigned stop); both imply
+     prompt=select. changeSignInUrl() in auth/signIn.js builds that link.
   --------------------------------------------------------------------- */
 
   const sessionMaxAge = signIn.sessionTtlSeconds || delegate?.sessionTtlSeconds || 86400;
@@ -1122,7 +1125,7 @@ export function createApi({
     }
     const origin = new URL(apiBase).origin;
     const next = safeReturnPath(query.returnTo ?? query.return_to, { origin });
-    const reason = query.reason === 'access_denied' ? 'access_denied' : undefined;
+    const reason = returnReason(query.reason);
     const callback = `${apiBase}/auth/callback`;
     const { url, cookies } = delegateAuth.beginLogin({
       returnTo: callback,
@@ -1143,8 +1146,8 @@ export function createApi({
       loginHint: plausibleEmail(query.login_hint),
       // The page to come back to, so Delegate can name it (several sign-in tabs look alike otherwise).
       page: `${origin}${next}`,
-      // reason=access_denied comes from an access-denied page and always means
-      // the share screen, even on a Delegate that predates `reason`.
+      // A reason comes from an access-denied page or a stop. With prompt=select
+      // a Delegate that does not know it still shows the share screen.
       prompt: query.prompt === 'select' || reason ? 'select' : undefined,
       reason
     });
@@ -1186,10 +1189,14 @@ export function createApi({
       if (e.reason === 'state_mismatch') return redirect('/', clearLogin);
       if (STOP_REASONS.has(e.reason)) {
         // The Login button's dialog, for a browser without JavaScript.
-        const differentUrl = changeSignInUrl(knownNext, { startPath: `${new URL(apiBase).pathname}/auth/start`, reason: 'access_denied' });
+        const startPath = `${new URL(apiBase).pathname}/auth/start`;
+        const differentUrl = changeSignInUrl(knownNext, { startPath, reason: 'access_denied' });
+        // Known here under another Delegate account: picking another address would not reach it.
+        const accountUrl =
+          e.reason === 'login_reassigned' ? changeSignInUrl(knownNext, { startPath, reason: 'different_account' }) : undefined;
         return {
           status: 403,
-          body: loginStopPage({ reason: e.reason, differentUrl }),
+          body: loginStopPage({ reason: e.reason, differentUrl, accountUrl }),
           contentType: 'text/html; charset=utf-8',
           headers: { 'cache-control': 'no-store' },
           cookies: clearLogin

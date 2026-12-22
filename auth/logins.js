@@ -132,7 +132,7 @@ export function signInOffError() {
 
 function stop(reason, extra = {}) {
   const messages = {
-    login_reassigned: 'This address signs in to an account here through a different Delegate account.',
+    login_reassigned: 'This address was used here before with a different Delegate account.',
     login_locked: 'This sign-in is turned off.',
     sign_in_off: SIGN_IN_OFF_MESSAGE
   };

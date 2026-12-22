@@ -105,7 +105,7 @@ const DELEGATE_LOGIN_ERRORS = {
   login_reassigned: {
     kind: 'auth',
     message:
-      'This address signs in to an account here through a different Delegate account. Ask the site\'s administrator.'
+      'This address was used here before with a different Delegate account. If that account is yours too, use it to sign in. If it is not, ask the site\'s administrator.'
   },
   login_locked: {
     kind: 'auth',
@@ -255,6 +255,11 @@ export function createDelegateLoginFailure(reason, { detail } = {}) {
  */
 export const LOGIN_TOKEN_TTL_SECONDS = 300;
 
+/** A `reason` Delegate knows (why the site sends a person back), or undefined. */
+export function returnReason(value) {
+  return value === 'access_denied' || value === 'different_account' ? value : undefined;
+}
+
 /**
  * Browser URL that starts Identity Token authorize. `min_level` is always 2
  * or more: core signs nobody in below Level 2, so it never asks for less.
@@ -287,9 +292,10 @@ export function delegateIdentityUrl({
   url.searchParams.set('domain', domain);
   url.searchParams.set('return_to', returnTo);
   if (prompt) url.searchParams.set('prompt', prompt);
-  // Why the site sends a signed-in person back: Delegate shows its share
-  // screen with a notice in its own words. The only value is access_denied.
-  if (reason === 'access_denied') url.searchParams.set('reason', reason);
+  // Why the site sends a signed-in person back. access_denied: Delegate shows
+  // its share screen with a notice in its own words. different_account: it
+  // goes straight to picking another account.
+  if (returnReason(reason)) url.searchParams.set('reason', reason);
   url.searchParams.set('min_level', String(Math.max(LOGIN_MIN_LEVEL, Number(minLevel) || 0)));
   if (maxLevel !== undefined) url.searchParams.set('max_level', String(maxLevel));
   // How recent a Delegate sign-in this site accepts, in seconds. Omitted:
