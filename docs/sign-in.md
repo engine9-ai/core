@@ -259,7 +259,10 @@ shows each one in its dialog:
 
 The dialog also has **Add a sign-in address**: a signed-in person proves a
 second Delegate account, and both sign in as them from then on. It then
-offers to stop using the old address.
+offers to stop using the old address. With `@engine9/id` 1.21.0 and later,
+**Switch email** to an address on another Delegate account asks first and
+offers the same thing, because a switch to an account that was not added
+signs in as a separate person.
 
 These are the Login button's, and only the Login button's. Do not add a
 "wrong account" page or a way to add an address anywhere else on the site.
